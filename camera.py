@@ -7,6 +7,16 @@ class Camera:
         if self.y_offset > 0:
             self.y_offset = 0
 
+    def follow(self, target_y, anchor_screen_y):
+        # screen_y = world_y - y_offset
+        # anchor_screen_y = target_y - y_offset
+        # anchor_screen_y + y_offset = target_y
+        # y_offset = target_y - anchor_screen_y
+        self.y_offset = (target_y - anchor_screen_y)
+        if self.y_offset > 0:
+            self.y_offset = 0
+
+
     def get_world_y(self, screen_y):
         return screen_y + self.y_offset
 

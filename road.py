@@ -5,7 +5,7 @@ class RoadSegment:
     EDGE_COLOR = (255, 255, 255)
     MID_LINE_COLOR = (255, 255, 255)
 
-    DEBUG_FRAME = True
+    DEBUG_FRAME = False
 
     def __init__(self, half_width, mid_x, bottom_y, height, has_mid_line=True):
         self.half_width = half_width
