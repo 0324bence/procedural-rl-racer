@@ -57,8 +57,9 @@ class Car:
         screen_points = []
 
         for i in local_points:
-            rx = i[0] * cos_angle - i[1] * sin_angle
-            ry = i[0] * sin_angle + i[1] * cos_angle
+            lx, ly = i
+            rx = lx * cos_angle - ly * sin_angle
+            ry = lx * sin_angle + ly * cos_angle
 
             screen_points.append((screen_x + rx, screen_y + ry))
 
