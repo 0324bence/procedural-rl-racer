@@ -9,14 +9,93 @@ class Car:
     PASSIVE_BRAKE_FORCE = 0.1
     TURN_SPEED = 5
 
-    LENGTH = 17
-    WIDTH = 10
+    LENGTH = 50
+    WIDTH = 30
+
+    WHEELBASE = LENGTH * 0.55
+    MAX_STEER_ANGLE = 15
+
+    BODY_WIDTH = WIDTH * 0.6
+    WHEEL_WIDTH = (WIDTH - BODY_WIDTH) / 2
+    WHEEL_LENGTH = LENGTH * 0.15
+
+    WHEEL_OFFSET_X = BODY_WIDTH/2 + WHEEL_WIDTH/2
+
+    BODY_COLOR = (220, 25, 25)         # bright racing red
+    WING_COLOR = (30, 30, 35)          # dark carbon fiber (or (240, 240, 240) for white wings)
+    SUSPENSION_COLOR = (45, 45, 50)    # dark charcoal instead of (50, 50, 0)
+    WHEEL_COLOR = (18, 18, 20)         # tire rubber black
+    COCKPIT_COLOR = (20, 20, 24)       # cockpit interior
+    HELMET_COLOR = (255, 215, 0)       # bright yellow helmet
+
+    # Tapered F1 chassis + sidepods (traced clockwise around (0, 0))
+    CHASSIS_POINTS = [
+        (-WIDTH * 0.08, -LENGTH * 0.50),  # nose tip left
+        ( WIDTH * 0.08, -LENGTH * 0.50),  # nose tip right
+        ( WIDTH * 0.14, -LENGTH * 0.15),  # narrow nose right
+        ( WIDTH * 0.34, -LENGTH * 0.05),  # sidepod front right
+        ( WIDTH * 0.34,  LENGTH * 0.25),  # sidepod rear right
+        ( WIDTH * 0.12,  LENGTH * 0.50),  # engine cover rear right
+        (-WIDTH * 0.12,  LENGTH * 0.50),  # engine cover rear left
+        (-WIDTH * 0.34,  LENGTH * 0.25),  # sidepod rear left
+        (-WIDTH * 0.34, -LENGTH * 0.05),  # sidepod front left
+        (-WIDTH * 0.14, -LENGTH * 0.15),  # narrow nose left
+    ]
 
     def __init__(self, x, y, speed=0, angle=0):
         self.x = x
         self.y = y
         self.angle = angle
         self.speed = speed
+        self.steer_angle = 0
+
+    def get_axles(self, x=None, y=None):
+        if x == None:
+            x = self.x
+        if y == None:
+            y = self.y
+
+        sin_angle = math.sin(math.radians(self.angle))
+        cos_angle = math.cos(math.radians(self.angle))
+
+        front_axle = ((self.WHEELBASE/2) * sin_angle + x, (self.WHEELBASE/2)*cos_angle * -1 + y)
+        rear_axle = ((self.WHEELBASE/2) * sin_angle * -1 + x, (self.WHEELBASE/2)*cos_angle + y)
+
+        return front_axle, rear_axle
+
+    def rotate_point(self, local_point, origin, angle):
+        sin_angle = math.sin(math.radians(angle))
+        cos_angle = math.cos(math.radians(angle))
+
+        lx, ly = local_point
+        rx = lx * cos_angle - ly * sin_angle
+        ry = lx * sin_angle + ly * cos_angle
+
+        return (origin[0] + rx, origin[1] + ry)
+
+    def draw_local_polygon(self, screen, camera, local_points, origin, angle, color):
+        sin_a = math.sin(math.radians(angle))
+        cos_a = math.cos(math.radians(angle))
+        ox, oy = origin
+        screen_points = []
+        for lx, ly in local_points:
+            rx = lx * cos_a - ly * sin_a
+            ry = lx * sin_a + ly * cos_a
+            screen_points.append(camera.to_screen_coordinates((ox + rx, oy + ry)))
+        pygame.draw.polygon(screen, color, screen_points)
+
+    
+    def draw_rotated_rect(self, screen, camera, center, width, length, angle, color, local_offset=(0, 0)):
+        hw = width / 2
+        hl = length / 2
+        ox, oy = local_offset
+        local_corners = [
+            (ox - hw, oy - hl),
+            (ox + hw, oy - hl),
+            (ox + hw, oy + hl),
+            (ox - hw, oy + hl),
+        ]
+        self.draw_local_polygon(screen, camera, local_corners, center, angle, color)
 
     def update(self, throttle, steering):
         """throttle: -1 (brake) to 1 (accelerate), steering: -1 (left) to 1 (right)"""
@@ -29,38 +108,109 @@ class Car:
 
         self.speed = max(0, min(self.speed, self.MAX_SPEED))
 
-        if self.speed > 0:
-            self.angle += self.TURN_SPEED * steering * (self.speed / self.MAX_SPEED)
-            # self.angle += self.TURN_SPEED * steering
+        # if self.speed > 0:
+        #     self.angle += self.TURN_SPEED * steering * (self.speed / self.MAX_SPEED)
+        #     # self.angle += self.TURN_SPEED * steering
 
-        self.angle = max(-65, min(self.angle, 65))
+        # self.angle = max(-65, min(self.angle, 65))
 
-        dx = self.speed * math.sin(math.radians(self.angle))
-        dy = self.speed * math.cos(math.radians(self.angle)) * -1
+        # dx = self.speed * math.sin(math.radians(self.angle))
+        # dy = self.speed * math.cos(math.radians(self.angle)) * -1
 
-        self.x += dx
-        self.y += dy
-
-    def draw(self, screen, camera):
-        screen_x = self.x
-        screen_y = camera.get_screen_y(self.y)
-
-        triangle_top = (0, 0 - self.LENGTH / 2)
-        triangle_left = (0 - self.WIDTH / 2, self.LENGTH / 2)
-        triangle_right = (self.WIDTH / 2, self.LENGTH / 2)
+        # self.x += dx
+        # self.y += dy
 
         sin_angle = math.sin(math.radians(self.angle))
         cos_angle = math.cos(math.radians(self.angle))
 
-        local_points = [triangle_top, triangle_left, triangle_right]
+        self.steer_angle = steering * self.MAX_STEER_ANGLE
 
-        screen_points = []
+        sin_steer_angle = math.sin(math.radians(self.steer_angle + self.angle))
+        cos_steer_angle = math.cos(math.radians(self.steer_angle + self.angle))
 
-        for i in local_points:
-            lx, ly = i
-            rx = lx * cos_angle - ly * sin_angle
-            ry = lx * sin_angle + ly * cos_angle
+        front_axle, rear_axle = self.get_axles()
 
-            screen_points.append((screen_x + rx, screen_y + ry))
+        new_rear_axle = (rear_axle[0] + self.speed * sin_angle, rear_axle[1] + self.speed * cos_angle * -1)
+        new_front_axle = (front_axle[0] + self.speed * sin_steer_angle, front_axle[1] + self.speed * cos_steer_angle * -1)
 
-        pygame.draw.polygon(screen, (255, 0, 0), screen_points)
+        new_x = (new_front_axle[0] + new_rear_axle[0]) / 2
+        new_y = (new_front_axle[1] + new_rear_axle[1]) / 2
+
+        new_angle = math.degrees(math.atan2(new_front_axle[0] - new_rear_axle[0],-1 * (new_front_axle[1] - new_rear_axle[1])))
+
+        self.angle = new_angle
+        self.angle = max(-65, min(self.angle, 65))
+
+
+        self.x = new_x
+        self.y = new_y
+
+    def draw(self, screen, camera):
+
+        sin_angle = math.sin(math.radians(self.angle))
+        cos_angle = math.cos(math.radians(self.angle))
+
+        front_axle, rear_axle = self.get_axles()
+
+        # left wheel center, (axle center), right wheel center
+        front = [
+            (front_axle[0] - self.WHEEL_OFFSET_X * cos_angle, front_axle[1] - self.WHEEL_OFFSET_X * sin_angle),
+            # (front_axle[0], front_axle[1]),
+            (front_axle[0] + self.WHEEL_OFFSET_X * cos_angle, front_axle[1] + self.WHEEL_OFFSET_X * sin_angle),
+        ]
+
+        # left wheel center, (axle center), right wheel center
+        rear = [
+            (rear_axle[0] - self.WHEEL_OFFSET_X * cos_angle, rear_axle[1] - self.WHEEL_OFFSET_X * sin_angle),
+            # (rear_axle[0], rear_axle[1]),
+            (rear_axle[0] + self.WHEEL_OFFSET_X * cos_angle, rear_axle[1] + self.WHEEL_OFFSET_X * sin_angle),
+        ]
+
+        #suspension lines
+        pygame.draw.line(screen, self.SUSPENSION_COLOR, camera.to_screen_coordinates(front[0]), camera.to_screen_coordinates(front[1]), 2)
+        pygame.draw.line(screen, self.SUSPENSION_COLOR, camera.to_screen_coordinates(rear[0]), camera.to_screen_coordinates(rear[1]), 2)
+
+        #front wheels
+        for coords in front:
+            self.draw_rotated_rect(
+                screen, camera, coords, self.WHEEL_WIDTH, self.WHEEL_LENGTH,
+                self.steer_angle + self.angle, self.WHEEL_COLOR
+            )
+
+        #rear wheels
+        for coords in rear:
+            self.draw_rotated_rect(
+                screen, camera, coords, self.WHEEL_WIDTH, self.WHEEL_LENGTH,
+                self.angle, self.WHEEL_COLOR
+            )
+
+        #front wing
+        self.draw_rotated_rect(
+            screen, camera, (self.x, self.y), self.WIDTH,
+            self.LENGTH*0.05, self.angle, self.WING_COLOR,
+            local_offset=(0, -(self.LENGTH/2))
+        )
+
+        #rear wing
+        self.draw_rotated_rect(
+                    screen, camera, (self.x, self.y), self.WIDTH,
+                    self.LENGTH*0.05, self.angle, self.WING_COLOR,
+                    local_offset=(0, (self.LENGTH/2))
+                )
+
+        # body     
+        self.draw_local_polygon(
+            screen, camera, self.CHASSIS_POINTS,
+            (self.x, self.y), self.angle, self.BODY_COLOR
+        )
+
+        # Cockpit opening
+        self.draw_rotated_rect(
+            screen, camera, (self.x, self.y),
+            self.WIDTH * 0.22, self.LENGTH * 0.20,
+            self.angle, self.COCKPIT_COLOR,
+            local_offset=(0, self.LENGTH * 0.05)
+        )
+        # Driver helmet
+        helmet_world = self.rotate_point((0, self.LENGTH * 0.04), (self.x, self.y), self.angle)
+        pygame.draw.circle(screen, self.HELMET_COLOR, camera.to_screen_coordinates(helmet_world), 3)

@@ -22,3 +22,6 @@ class Camera:
 
     def get_screen_y(self, world_y):
         return world_y - self.y_offset
+
+    def to_screen_coordinates(self, coordinate):
+        return (coordinate[0], coordinate[1] - self.y_offset)
