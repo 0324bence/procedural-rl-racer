@@ -1,6 +1,7 @@
 import math
 
 import pygame
+from sensor import Sensor
 
 class Car:
     MAX_SPEED = 10
@@ -53,6 +54,7 @@ class Car:
         self.speed = speed
         self.steer_angle = 0
         self.alive = True
+        self.sensors = Sensor()
 
     def reset(self, x, y, speed=0, angle=0):
         """Resets the car's position, motion, and alive state."""
@@ -62,6 +64,13 @@ class Car:
         self.speed = speed
         self.steer_angle = 0
         self.alive = True
+        self.sensors.reset()
+
+    def update_sensors(self, track):
+        """Updates and returns the car's normalized raycast readings in [0.0, 1.0]."""
+        if not self.alive:
+            return self.sensors.readings
+        return self.sensors.update(self, track)
 
     def _apply_color(self, color):
         """Returns the normal color while alive, or a darkened version after crashing."""
@@ -201,6 +210,8 @@ class Car:
         self.y = new_y
 
     def draw(self, screen, camera):
+        # Draw sensor rays underneath the car body when debug overlay is active
+        self.sensors.draw(screen, camera, self)
 
         sin_angle = math.sin(math.radians(self.angle))
         cos_angle = math.cos(math.radians(self.angle))

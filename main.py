@@ -2,6 +2,7 @@ import pygame
 from camera import Camera
 from car import Car
 from decorations import Tree, get_random_decoration_position
+from sensor import Sensor
 from track import Track
 
 HEIGHT = 600
@@ -56,6 +57,10 @@ while running:
                 trees = reset_simulation()
             elif event.key == pygame.K_h:
                 Car.DEBUG_HITBOX = not Car.DEBUG_HITBOX
+            elif event.key == pygame.K_s:
+                Sensor.DEBUG_DRAW = not Sensor.DEBUG_DRAW
+                if not Sensor.DEBUG_DRAW:
+                    pygame.display.set_caption("Racer Game")
             elif event.key == pygame.K_ESCAPE:
                 running = False
 
@@ -75,7 +80,12 @@ while running:
 
     car.update(throttle, steering)
     car.check_collision(track)
+    readings = car.update_sensors(track)
     camera.follow(car.x, car.y, MID_X, HEIGHT * 0.75)
+
+    if Sensor.DEBUG_DRAW:
+        formatted = ", ".join(f"{r:.2f}" for r in readings)
+        pygame.display.set_caption(f"Racer Game | Sensors: [{formatted}]")
 
     track.update(camera, HEIGHT)
 
