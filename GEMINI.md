@@ -12,7 +12,7 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 - **Work in small, incremental prototypes:**
   1. Give a clear **"play"** (structured breakdown of what to implement, OOP architectural trade-offs, and concise hints—without giving away the full implementation). Break larger prototypes into smaller sub-steps (e.g., 5a, 5b, 5c, 5d) whenever helpful.
   2. Include a concrete **progress indicator** so the user can visually or numerically verify success before moving on.
-  3. For **ML / RL phases (Prototypes 7–10 and 12)**, slow down and clearly explain the core AI concepts and intuition (matrix math, normalization, activations, selection, mutation, crossover, Q-learning / policy gradients, etc.) *before* giving the play, since the user is a complete novice at AI/ML.
+  3. For **ML / RL phases (Prototypes 8–12)**, slow down and clearly explain the core AI concepts and intuition (matrix math, normalization, activations, selection, mutation, crossover, Q-learning / policy gradients, etc.) *before* giving the play, since the user is a complete novice at AI/ML.
   4. When the user asks about underlying math (e.g., trigonometry, rotation, kinematics), explain the intuition clearly from first principles.
   5. Wait for the user to implement the code themselves, then inspect the workspace files and **review their code** (what works well, real bugs/edge cases, and OOP improvements).
 - **Formatting & review preferences:**
@@ -74,25 +74,27 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 6. **Prototype 6: Raycast Distance Sensors (`Sensor` / Car Vision)**
    - Cast 5–7 rays forward/sideways from the car using fast `track.is_off_track(...)` step checks, returning normalized distances in `[0, 1]`, plus a debug toggle to draw rays and wall-hit dots.
    - *Progress Indicator:* Driving through curves visibly shortens/lengthens drawn rays and moves hit dots along road edges; sensor readings stay smoothly bounded in `[0.0, 1.0]`.
-7. **Prototype 7: Multi-Agent Swarm, Leader Camera & Fitness Scoring (No AI Yet)**
+7. **Prototype 7: Separate `tkinter` Control Panel & `SimConfig` Foundation (End of Phase 1)**
+   - Introduce a shared `SimConfig` object (`config.py`) and a separate non-blocking `tkinter` `ControlPanel` window (`control_panel.py`) updated once per frame inside the Pygame loop (single-threaded, zero extra dependencies).
+   - Wire all environment controls already built in Phase 1: **road settings** (road width, curve intensity/amplitude, fixed vs. random seed), **Reset** button, and **debug line toggles** (road slice frames, sensor rays), plus a clean extensible container/layout for the upcoming AI/RL controls in Phase 2–3.
+   - *Progress Indicator:* Adjusting sliders/toggles in the separate control panel window updates the live simulation smoothly without freezing Pygame, debug toggles immediately show/hide road frames and sensor rays, and clicking Reset restarts cleanly with the chosen track settings.
+8. **Prototype 8: Multi-Agent Swarm, Leader Camera, Fitness Scoring & Player-vs-AI Mode (No AI Yet)**
    - Run 50–100 `Car` instances simultaneously on the same track (no car-to-car collision). Lock camera onto the furthest-ahead living car, auto-kill stalled/straggler cars, compute forward-progress `fitness`, and drive with a dummy random-steering controller to verify the swarm loop.
-   - *Progress Indicator:* 50+ cars spawn together, crash independently, camera seamlessly switches to the current 1st-place car, and when all die the round resets and prints best/average fitness.
-8. **Prototype 8: From-Scratch `Brain` Class (NumPy Forward Pass)**
+   - Wire **"Player Also Plays"** toggle (spawning a uniquely colored human-controlled F1 car alongside the pack + camera follow choice) and **Population Size** into the `ControlPanel`.
+   - *Progress Indicator:* 50+ cars spawn together, crash independently, camera seamlessly switches to the current 1st-place car (or player), enabling Player mode lets you drive alongside the swarm, and when all die the round resets and prints best/average fitness.
+9. **Prototype 9: From-Scratch `Brain` Class (NumPy Forward Pass)**
    - *(Explain matrix multiplication, weights/biases, normalization, and `tanh` first!)*
-   - Build a standalone OOP `Brain` class using only `numpy` (`6–8 inputs [raycasts + normalized speed] -> 8–12 hidden neurons -> 2 outputs [throttle, steering]` with `tanh` activations). Wire each `Car` to own a `Brain`.
+   - Build a standalone OOP `Brain` class using only `numpy` (`6–8 inputs [raycasts + normalized speed] -> 8–12 hidden neurons -> 2 outputs [throttle, steering]` with `tanh` activations). Wire each AI `Car` to own a `Brain`.
    - *Progress Indicator:* Sanity check confirms outputs stay in `[-1, 1]` and vary smoothly; 50 random brains show distinct, *consistent* driving habits rather than frame-by-frame twitching; optional debug overlay shows the leader's rays and live outputs.
-9. **Prototype 9: Evolution Loop v1 — Selection, Elitism & Mutation (`Population` Class)**
-   - *(Explain selection, elitism, Gaussian mutation, and fixed-seed validation first!)*
-   - Build a `Population` class tracking generation count, sorting dead cars by fitness, preserving the top ~10% as untouched elites, filling remaining slots with mutated clones, and adding a keyboard toggle for uncapped fast-forward training. Test first on a **fixed track seed**.
-   - *Progress Indicator:* Generation increments automatically; over 10–30 generations on a fixed track, best & average fitness climb steadily and the pack visibly navigates further past turns that wiped out Gen 1.
-10. **Prototype 10: Breeding (Row-Wise Crossover), Anti-Overfitting & Live HUD**
+10. **Prototype 10: Evolution Loop v1 — Selection, Elitism & Mutation (`Population` Class)**
+    - *(Explain selection, elitism, Gaussian mutation, and fixed-seed validation first!)*
+    - Build a `Population` class tracking generation count, sorting dead cars by fitness, preserving the top ~10% as untouched elites, and filling remaining slots with mutated clones.
+    - Wire **Start / Pause training**, **Fast-Forward** (uncapped FPS), and **Neuroevolution hyperparameter sliders** (elite %, mutation rate/strength) into the `ControlPanel`. Test first on a **fixed track seed**.
+    - *Progress Indicator:* Generation increments automatically; over 10–30 generations on a fixed track, best & average fitness climb steadily and the pack visibly navigates further past turns that wiped out Gen 1.
+11. **Prototype 11: Breeding (Row-Wise Crossover), Anti-Overfitting & Live HUD**
     - *(Explain fitness-weighted selection, row-wise crossover vs. competing conventions, and overfitting/generalization first!)*
-    - Add fitness-weighted parent selection and **row-wise crossover** alongside mutated clones. Switch to fresh procedural track seeds across generations (e.g., every 1–3 generations) and add a minimal HUD (Generation #, Alive count, Best fitness, Fast-Forward status).
+    - Add fitness-weighted parent selection and **row-wise crossover** alongside mutated clones. Support rotating fresh procedural track seeds across generations (e.g., every 1–3 generations, configurable via the Control Panel) and add a minimal HUD (Generation #, Alive count, Best fitness, Fast-Forward status).
     - *Progress Indicator:* Evolved agents navigate brand-new, unseen procedural tracks immediately on generation start rather than crashing at the first unfamiliar curve.
-11. **Prototype 11: Interactive `tkinter` Control Panel & Player-vs-AI Mode (`SimConfig` + `ControlPanel`)**
-    - Introduce a shared `SimConfig` object and a separate non-blocking `tkinter` `ControlPanel` window updated once per frame inside the Pygame loop (single-threaded, zero extra dependencies).
-    - Expose live controls: **road settings** (road width, curve intensity/amplitude, fixed vs. random seed), **Reset** button, **Start / Pause training** button, **Fast-Forward** toggle, **debug line toggles** (road slice frames, sensor rays), **Neuroevolution hyperparameters** (population size, elite %, mutation rate/strength), and a **"Player Also Plays"** toggle that spawns a uniquely colored human-controlled F1 car alongside the AI swarm (with a camera target option: follow player vs. follow leader).
-    - *Progress Indicator:* Adjusting sliders/toggles in the separate control panel window updates the live simulation smoothly without freezing Pygame, Reset cleanly restarts with the chosen road/AI settings, and enabling Player mode lets you race your own F1 car right alongside the evolving AI pack.
 12. **Prototype 12: Pluggable RL Methods Lab (Multi-Algorithm Switcher & Dynamic Parameters)**
     - *(Explain the new RL algorithm's core math and intuition first before coding!)*
     - Extract a clean `Trainer` / `RLMethod` interface (`get_controls`, `step`, `reset`, plus a parameter schema) so the `ControlPanel` exposes an **RL Method dropdown** that dynamically swaps both the active learning algorithm and its method-specific parameter sliders.
