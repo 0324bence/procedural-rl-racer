@@ -9,7 +9,7 @@ def get_random_decoration_position(decor, road_half_width, road_mid_x, bottom_y,
 
     #Place off screen if there isn't space for it next to the road
     distance_from_road = max_offset_x*10 
-    if dist_upper-dist_lower > 0:
+    if dist_upper >= dist_lower:
         distance_from_road = random.randint(dist_lower, dist_upper)
     x = road_mid_x + side * (road_half_width + distance_from_road)
     y = bottom_y
@@ -33,8 +33,7 @@ class Tree:
 
     def draw(self, screen, camera):
         #Draw a rectangle for the trunk and 3 circles for the leaves, coordinates are at the bottom center of the trunk
-        screen_x = self.mid_x
-        screen_y = camera.get_screen_y(self.bottom_y)
+        screen_x, screen_y = camera.to_screen_coordinates((self.mid_x, self.bottom_y))
 
         pygame.draw.rect(screen, self.TRUNK_COLOR, (screen_x - self.TRUNK_WIDTH / 2, screen_y - self.TRUNK_HEIGHT, self.TRUNK_WIDTH, self.TRUNK_HEIGHT))
         pygame.draw.circle(screen, self.LEAF_COLOR, (screen_x - self.LEAF_RADIUS / 2, screen_y - self.TRUNK_HEIGHT), self.LEAF_RADIUS)

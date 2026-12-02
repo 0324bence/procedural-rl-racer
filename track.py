@@ -1,25 +1,130 @@
+import math
+import random
+
 from road import RoadSegment
 from camera import Camera
 
 
 class Track:
     SEGMENT_HEIGHT = 10
-    ROAD_HALF_WIDTH = 125
-    def __init__(self, start_x, start_y):
+    ROAD_HALF_WIDTH = 90
+    WIDTH_VARIATION = 0.20      # +/-20% smooth perpendicular width fluctuation
+    CURVE_AMPLITUDE = 1.0
+    STRAIGHT_START_LENGTH = 150
+    MAX_SLOPE = 1.75            # ~60 degrees max road angle (inside car's +/-65 deg limit)
+
+    def __init__(self, start_x, start_y, half_width=None, curve_amplitude=None, width_variation=None, seed=None):
         self.start_x = start_x
         self.start_y = start_y
-        self.segments = [RoadSegment(self.ROAD_HALF_WIDTH, start_x, start_y, self.SEGMENT_HEIGHT, True)]
+        self.half_width = half_width if half_width is not None else self.ROAD_HALF_WIDTH
+        self.curve_amplitude = curve_amplitude if curve_amplitude is not None else self.CURVE_AMPLITUDE
+        self.width_variation = width_variation if width_variation is not None else self.WIDTH_VARIATION
+        self.seed = None
+        self.waves = []
+        self.width_wave = (0.0, 0.0)
+        self.segments = []
+
+        self.reset(seed=seed)
+
+    def reset(self, seed=None):
+        """Resets the track with a given seed, or generates a new random seed."""
+        self.seed = seed if seed is not None else random.randint(0, 999999)
+        rng = random.Random(self.seed)
+
+        # Layered cosine waves: (signed_amplitude, frequency)
+        # Using (1 - cos(f * dist)) guarantees offset = 0 AND slope = 0 at dist = 0,
+        # so the first turn always eases smoothly out of the starting straight with no overshoot.
+        raw_waves = [
+            (rng.choice([-1, 1]) * rng.uniform(220, 340), rng.uniform(0.0018, 0.0025)),
+            (rng.choice([-1, 1]) * rng.uniform(110, 180), rng.uniform(0.0036, 0.0050)),
+            (rng.choice([-1, 1]) * rng.uniform(45, 75),   rng.uniform(0.0065, 0.0085)),
+        ]
+
+        # Cap worst-case combined slope so curves stay tight and fun without exceeding car limits
+        max_possible_slope = sum(abs(a) * f for a, f in raw_waves)
+        scale = min(1.0, self.MAX_SLOPE / max_possible_slope) if max_possible_slope > 0 else 1.0
+        self.waves = [(a * scale, f) for a, f in raw_waves]
+
+        # Slow width wave: (frequency, phase)
+        # Starts at sin(0) = 0 (normal width) and oscillates smoothly within +/- width_variation
+        self.width_wave = (rng.uniform(0.0012, 0.0024), rng.choice([-1, 1]))
+
+        self.segments = [self._create_segment(self.start_y, True)]
+
+    def _create_segment(self, bottom_y, has_mid_line):
+        top_y = bottom_y - self.SEGMENT_HEIGHT
+        bottom_mid_x = self.get_center_x(bottom_y)
+        top_mid_x = self.get_center_x(top_y)
+        bottom_half_width = self.get_half_width_at(bottom_y)
+        top_half_width = self.get_half_width_at(top_y)
+
+        return RoadSegment(
+            bottom_half_width,
+            top_half_width,
+            bottom_mid_x,
+            top_mid_x,
+            bottom_y,
+            self.SEGMENT_HEIGHT,
+            has_mid_line,
+        )
 
     def update(self, camera: Camera, screen_height):
-        while camera.get_screen_y(self.segments[-1].bottom_y) > 0 - self.SEGMENT_HEIGHT*5:
-            self.segments.append(RoadSegment(self.ROAD_HALF_WIDTH, self.start_x, self.segments[-1].bottom_y - self.SEGMENT_HEIGHT, self.SEGMENT_HEIGHT, not self.segments[-1].has_mid_line))
-        
-        while self.segments and camera.get_screen_y(self.segments[0].bottom_y - self.SEGMENT_HEIGHT) > screen_height + self.SEGMENT_HEIGHT*5:
+        while camera.get_screen_y(self.segments[-1].bottom_y) > 0 - self.SEGMENT_HEIGHT * 5:
+            next_bottom_y = self.segments[-1].bottom_y - self.SEGMENT_HEIGHT
+            self.segments.append(
+                self._create_segment(next_bottom_y, not self.segments[-1].has_mid_line)
+            )
+
+        while self.segments and camera.get_screen_y(self.segments[0].bottom_y - self.SEGMENT_HEIGHT) > screen_height + self.SEGMENT_HEIGHT * 5:
             self.segments.pop(0)
 
     def get_center_x(self, world_y):
-        return self.start_x
+        """Returns the road center X at any world_y using smooth layered curves."""
+        dist = (self.start_y - self.STRAIGHT_START_LENGTH) - world_y
+        if dist <= 0:
+            return self.start_x
 
-    def draw(self, screen, camera): 
+        offset = 0.0
+        for amplitude, frequency in self.waves:
+            offset += amplitude * (1 - math.cos(frequency * dist))
+
+        return self.start_x + self.curve_amplitude * offset
+
+    def get_slope(self, world_y):
+        """Returns the exact horizontal slope dx/dy of the road centerline at world_y."""
+        dist = (self.start_y - self.STRAIGHT_START_LENGTH) - world_y
+        if dist <= 0:
+            return 0.0
+
+        # d/d(dist) [A * (1 - cos(f * dist))] = A * f * sin(f * dist); dx/dy = -dx/d(dist)
+        dx_ddist = 0.0
+        for amplitude, frequency in self.waves:
+            dx_ddist += amplitude * frequency * math.sin(frequency * dist)
+
+        return -self.curve_amplitude * dx_ddist
+
+    def get_perpendicular_half_width(self, world_y):
+        """Returns the controlled true road half-width at world_y (fluctuates smoothly after the first turn)."""
+        # Keep full width through the start and first turn, then smoothly ease into +/- width_variation
+        dist_w = (self.start_y - self.STRAIGHT_START_LENGTH - 250) - world_y
+        if dist_w <= 0:
+            return self.half_width
+
+        width_freq, sign = self.width_wave
+        wave_val = math.sin(width_freq * dist_w) * sign
+        return self.half_width * (1.0 + self.width_variation * wave_val)
+
+    def get_half_width_at(self, world_y):
+        """Compensates horizontal slice width by sqrt(1 + slope^2) so perpendicular road width stays controlled."""
+        slope = self.get_slope(world_y)
+        perp_half_width = self.get_perpendicular_half_width(world_y)
+        return perp_half_width * math.sqrt(1 + slope * slope)
+
+    def is_off_track(self, x, y):
+        """Returns True if the world point (x, y) lies outside the road boundaries."""
+        center_x = self.get_center_x(y)
+        return abs(x - center_x) > self.get_half_width_at(y)
+
+    def draw(self, screen, camera):
         for road in self.segments:
             road.draw(screen, camera)

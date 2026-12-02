@@ -7,24 +7,38 @@ class RoadSegment:
 
     DEBUG_FRAME = False
 
-    def __init__(self, half_width, mid_x, bottom_y, height, has_mid_line=True):
-        self.half_width = half_width
-        self.mid_x = mid_x
+    def __init__(self, bottom_half_width, top_half_width, bottom_mid_x, top_mid_x, bottom_y, height, has_mid_line=True):
+        self.bottom_half_width = bottom_half_width
+        self.top_half_width = top_half_width
+        self.bottom_mid_x = bottom_mid_x
+        self.top_mid_x = top_mid_x
         self.bottom_y = bottom_y
+        self.top_y = bottom_y - height
         self.height = height
-        self.left_edge = self.mid_x - self.half_width
-        self.right_edge = self.mid_x + self.half_width
         self.has_mid_line = has_mid_line
 
-    def draw(self, screen, camera):
-        screen_bottom_y = camera.get_screen_y(self.bottom_y)
-        screen_top_y = screen_bottom_y - self.height
+        # 4 trapezoid corners in world coordinates (width compensated for curve slope)
+        self.bottom_left = (self.bottom_mid_x - self.bottom_half_width, self.bottom_y)
+        self.bottom_right = (self.bottom_mid_x + self.bottom_half_width, self.bottom_y)
+        self.top_left = (self.top_mid_x - self.top_half_width, self.top_y)
+        self.top_right = (self.top_mid_x + self.top_half_width, self.top_y)
 
-        pygame.draw.rect(screen, self.ROAD_COLOR, (self.left_edge, screen_top_y, self.half_width * 2, self.height))
-        pygame.draw.line(screen, self.EDGE_COLOR, (self.left_edge, screen_top_y), (self.left_edge, screen_bottom_y), 5)
-        pygame.draw.line(screen, self.EDGE_COLOR, (self.right_edge, screen_top_y), (self.right_edge, screen_bottom_y), 5)
+    def draw(self, screen, camera):
+        bl = camera.to_screen_coordinates(self.bottom_left)
+        tl = camera.to_screen_coordinates(self.top_left)
+        tr = camera.to_screen_coordinates(self.top_right)
+        br = camera.to_screen_coordinates(self.bottom_right)
+
+        # Asphalt trapezoid fill
+        pygame.draw.polygon(screen, self.ROAD_COLOR, [bl, tl, tr, br])
+        # Road edges
+        pygame.draw.line(screen, self.EDGE_COLOR, bl, tl, 5)
+        pygame.draw.line(screen, self.EDGE_COLOR, br, tr, 5)
+
         if self.has_mid_line:
-            pygame.draw.line(screen, self.MID_LINE_COLOR, (self.mid_x, screen_top_y), (self.mid_x, screen_bottom_y), 2)
+            bottom_mid = camera.to_screen_coordinates((self.bottom_mid_x, self.bottom_y))
+            top_mid = camera.to_screen_coordinates((self.top_mid_x, self.top_y))
+            pygame.draw.line(screen, self.MID_LINE_COLOR, bottom_mid, top_mid, 2)
 
         if self.DEBUG_FRAME:
-            pygame.draw.line(screen, (255, 0, 0), (self.left_edge, screen_top_y), (self.right_edge, screen_top_y), 1)
+            pygame.draw.line(screen, (255, 0, 0), tl, tr, 1)

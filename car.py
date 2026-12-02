@@ -28,6 +28,10 @@ class Car:
     COCKPIT_COLOR = (20, 20, 24)       # cockpit interior
     HELMET_COLOR = (255, 215, 0)       # bright yellow helmet
 
+    CRASH_DARKEN_FACTOR = 0.4          # darkens car colors after crashing
+    DEBUG_HITBOX = False
+    HITBOX_COLOR = (255, 255, 0)
+
     # Tapered F1 chassis + sidepods (traced clockwise around (0, 0))
     CHASSIS_POINTS = [
         (-WIDTH * 0.08, -LENGTH * 0.50),  # nose tip left
@@ -48,6 +52,54 @@ class Car:
         self.angle = angle
         self.speed = speed
         self.steer_angle = 0
+        self.alive = True
+
+    def reset(self, x, y, speed=0, angle=0):
+        """Resets the car's position, motion, and alive state."""
+        self.x = x
+        self.y = y
+        self.angle = angle
+        self.speed = speed
+        self.steer_angle = 0
+        self.alive = True
+
+    def _apply_color(self, color):
+        """Returns the normal color while alive, or a darkened version after crashing."""
+        if self.alive:
+            return color
+        return tuple(int(c * self.CRASH_DARKEN_FACTOR) for c in color)
+
+    def get_corners(self):
+        """Returns the 4 world-space corners of the car's collision bounding box."""
+        hw = self.WIDTH / 2
+        hl = self.LENGTH / 2
+        local_corners = [
+            (-hw, -hl),
+            ( hw, -hl),
+            ( hw,  hl),
+            (-hw,  hl),
+        ]
+
+        sin_a = math.sin(math.radians(self.angle))
+        cos_a = math.cos(math.radians(self.angle))
+        corners = []
+        for lx, ly in local_corners:
+            rx = lx * cos_a - ly * sin_a
+            ry = lx * sin_a + ly * cos_a
+            corners.append((self.x + rx, self.y + ry))
+        return corners
+
+    def check_collision(self, track):
+        """Checks if any corner of the car has left the track; locks the car on crash."""
+        if not self.alive:
+            return True
+
+        for cx, cy in self.get_corners():
+            if track.is_off_track(cx, cy):
+                self.alive = False
+                self.speed = 0
+                return True
+        return False
 
     def get_axles(self, x=None, y=None):
         if x == None:
@@ -99,6 +151,9 @@ class Car:
 
     def update(self, throttle, steering):
         """throttle: -1 (brake) to 1 (accelerate), steering: -1 (left) to 1 (right)"""
+        if not self.alive:
+            return
+
         if throttle > 0:
             self.speed += self.ACCELERATION * throttle
         elif throttle < 0:
@@ -167,50 +222,62 @@ class Car:
         ]
 
         #suspension lines
-        pygame.draw.line(screen, self.SUSPENSION_COLOR, camera.to_screen_coordinates(front[0]), camera.to_screen_coordinates(front[1]), 2)
-        pygame.draw.line(screen, self.SUSPENSION_COLOR, camera.to_screen_coordinates(rear[0]), camera.to_screen_coordinates(rear[1]), 2)
+        suspension_color = self._apply_color(self.SUSPENSION_COLOR)
+        wheel_color = self._apply_color(self.WHEEL_COLOR)
+        wing_color = self._apply_color(self.WING_COLOR)
+        body_color = self._apply_color(self.BODY_COLOR)
+        cockpit_color = self._apply_color(self.COCKPIT_COLOR)
+        helmet_color = self._apply_color(self.HELMET_COLOR)
+
+        pygame.draw.line(screen, suspension_color, camera.to_screen_coordinates(front[0]), camera.to_screen_coordinates(front[1]), 2)
+        pygame.draw.line(screen, suspension_color, camera.to_screen_coordinates(rear[0]), camera.to_screen_coordinates(rear[1]), 2)
 
         #front wheels
         for coords in front:
             self.draw_rotated_rect(
                 screen, camera, coords, self.WHEEL_WIDTH, self.WHEEL_LENGTH,
-                self.steer_angle + self.angle, self.WHEEL_COLOR
+                self.steer_angle + self.angle, wheel_color
             )
 
         #rear wheels
         for coords in rear:
             self.draw_rotated_rect(
                 screen, camera, coords, self.WHEEL_WIDTH, self.WHEEL_LENGTH,
-                self.angle, self.WHEEL_COLOR
+                self.angle, wheel_color
             )
 
         #front wing
         self.draw_rotated_rect(
             screen, camera, (self.x, self.y), self.WIDTH,
-            self.LENGTH*0.05, self.angle, self.WING_COLOR,
+            self.LENGTH*0.05, self.angle, wing_color,
             local_offset=(0, -(self.LENGTH/2))
         )
 
         #rear wing
         self.draw_rotated_rect(
                     screen, camera, (self.x, self.y), self.WIDTH,
-                    self.LENGTH*0.05, self.angle, self.WING_COLOR,
+                    self.LENGTH*0.05, self.angle, wing_color,
                     local_offset=(0, (self.LENGTH/2))
                 )
 
         # body     
         self.draw_local_polygon(
             screen, camera, self.CHASSIS_POINTS,
-            (self.x, self.y), self.angle, self.BODY_COLOR
+            (self.x, self.y), self.angle, body_color
         )
 
         # Cockpit opening
         self.draw_rotated_rect(
             screen, camera, (self.x, self.y),
             self.WIDTH * 0.22, self.LENGTH * 0.20,
-            self.angle, self.COCKPIT_COLOR,
+            self.angle, cockpit_color,
             local_offset=(0, self.LENGTH * 0.05)
         )
         # Driver helmet
         helmet_world = self.rotate_point((0, self.LENGTH * 0.04), (self.x, self.y), self.angle)
-        pygame.draw.circle(screen, self.HELMET_COLOR, camera.to_screen_coordinates(helmet_world), 3)
+        pygame.draw.circle(screen, helmet_color, camera.to_screen_coordinates(helmet_world), 3)
+
+        # Debug collision bounding box
+        if self.DEBUG_HITBOX:
+            hitbox_screen = [camera.to_screen_coordinates(c) for c in self.get_corners()]
+            pygame.draw.polygon(screen, self.HITBOX_COLOR, hitbox_screen, 1)
