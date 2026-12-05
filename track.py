@@ -77,14 +77,16 @@ class Track:
             has_mid_line,
         )
 
-    def update(self, camera: Camera, screen_height):
+    def update(self, camera: Camera, screen_height, keep_below_y=None):
+        cull_y = keep_below_y if keep_below_y is not None else camera.get_world_y(screen_height)
+
         while camera.get_screen_y(self.segments[-1].bottom_y) > 0 - self.SEGMENT_HEIGHT * 5:
             next_bottom_y = self.segments[-1].bottom_y - self.SEGMENT_HEIGHT
             self.segments.append(
                 self._create_segment(next_bottom_y, not self.segments[-1].has_mid_line)
             )
 
-        while self.segments and camera.get_screen_y(self.segments[0].bottom_y - self.SEGMENT_HEIGHT) > screen_height + self.SEGMENT_HEIGHT * 5:
+        while self.segments and self.segments[0].bottom_y - self.SEGMENT_HEIGHT > cull_y + self.SEGMENT_HEIGHT * 5:
             self.segments.pop(0)
 
     def get_center_x(self, world_y):
@@ -134,7 +136,8 @@ class Track:
         center_x = self.get_center_x(y)
         return abs(x - center_x) > self.get_half_width_at(y)
 
-    def draw(self, screen, camera, debug_config: DebugConfig = None):
+    def draw(self, screen, camera:Camera, debug_config: DebugConfig = None):
         show_frame = debug_config.show_road_frames if debug_config is not None else False
         for road in self.segments:
-            road.draw(screen, camera, show_frame=show_frame)
+            if not camera.get_screen_y(road.bottom_y) > screen.get_height() + self.SEGMENT_HEIGHT * 5 and not camera.get_screen_y(road.bottom_y) < 0:
+                road.draw(screen, camera, show_frame=show_frame)

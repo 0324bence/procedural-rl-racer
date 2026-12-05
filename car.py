@@ -3,6 +3,7 @@ import math
 import pygame
 from config import DebugConfig
 from sensor import Sensor
+from controller import CarController
 
 class Car:
     MAX_SPEED = 10
@@ -10,6 +11,9 @@ class Car:
     BRAKE_FORCE = 0.5
     PASSIVE_BRAKE_FORCE = 0.1
     TURN_SPEED = 5
+
+    MAX_STALL_FRAMES = 120
+    MIN_PROGRESS_PER_FRAME = 0.5
 
     LENGTH = 50
     WIDTH = 30
@@ -47,7 +51,7 @@ class Car:
         (-WIDTH * 0.14, -LENGTH * 0.15),  # narrow nose left
     ]
 
-    def __init__(self, x, y, speed=0, angle=0):
+    def __init__(self, x, y, speed=0, angle=0, body_color=None, controller: CarController=None):
         self.x = x
         self.y = y
         self.angle = angle
@@ -55,6 +59,12 @@ class Car:
         self.steer_angle = 0
         self.alive = True
         self.sensors = Sensor()
+        self.body_color = body_color if body_color is not None else self.BODY_COLOR
+        self.start_y = y
+        self.stall_frames = 0
+        self.fitness = 0.0
+        self.best_y = y
+        self.controller = controller
 
     def reset(self, x, y, speed=0, angle=0):
         """Resets the car's position, motion, and alive state."""
@@ -64,7 +74,25 @@ class Car:
         self.speed = speed
         self.steer_angle = 0
         self.alive = True
+        self.stall_frames = 0
+        self.fitness = 0.0
+        self.start_y = y
+        self.best_y = y
         self.sensors.reset()
+
+    def update_fitness(self):
+        if not self.alive:
+            return
+
+        if self.y < self.best_y - self.MIN_PROGRESS_PER_FRAME:
+            self.best_y = self.y
+            self.fitness = self.start_y  - self.best_y
+            self.stall_frames = 0
+        else:
+            self.stall_frames += 1
+            if self.stall_frames >= self.MAX_STALL_FRAMES:
+                self.alive = False
+                self.speed = 0
 
     def update_sensors(self, track):
         """Updates and returns the car's normalized raycast readings in [0.0, 1.0]."""
@@ -209,6 +237,8 @@ class Car:
         self.x = new_x
         self.y = new_y
 
+        self.update_fitness()
+
     def draw(self, screen, camera, debug_config: DebugConfig = None):
         show_sensors = debug_config.show_sensors if debug_config is not None else False
         show_hitbox = debug_config.show_hitbox if debug_config is not None else False
@@ -240,7 +270,7 @@ class Car:
         suspension_color = self._apply_color(self.SUSPENSION_COLOR)
         wheel_color = self._apply_color(self.WHEEL_COLOR)
         wing_color = self._apply_color(self.WING_COLOR)
-        body_color = self._apply_color(self.BODY_COLOR)
+        body_color = self._apply_color(self.body_color)
         cockpit_color = self._apply_color(self.COCKPIT_COLOR)
         helmet_color = self._apply_color(self.HELMET_COLOR)
 

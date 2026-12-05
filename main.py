@@ -7,6 +7,7 @@ from config import SimConfig
 from control_panel import ControlPanel
 from decorations import Tree, get_random_decoration_position
 from track import Track
+from controller import DummyController
 
 # Enable sharp High-DPI rendering on Windows before creating Pygame / tkinter windows
 try:
@@ -23,6 +24,9 @@ BG_COLOR = (50, 100, 50)
 DECORATION_SPACING = 20
 DECORATION_BAND_WIDTH = 300
 PANEL_GAP = 12
+
+#temp
+SWARM_SIZE = 30
 
 # Position the game window slightly left of center so the control panel fits cleanly on its right
 try:
@@ -41,7 +45,6 @@ pygame.init()
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
 pygame.display.set_caption("Racer Game")
 clock = pygame.time.Clock()
-
 
 def get_panel_spawn_position():
     """Returns screen (x, y) immediately to the right of the Pygame window."""
@@ -62,12 +65,21 @@ def get_panel_spawn_position():
         pass
     return (win_x + WIDTH + PANEL_GAP, win_y)
 
+cars = []
+
+def create_swarm(count):
+    global cars
+    cars = [Car(MID_X, HEIGHT - 50, controller=DummyController()) for i in range(count)]
+    for car in cars:
+        car.update_sensors(track)
+
 config = SimConfig()
 camera = Camera()
 road_start = (MID_X, HEIGHT)
 track = Track(road_start[0], road_start[1], config.track)
-car = Car(MID_X, HEIGHT - 50)
+#car = Car(MID_X, HEIGHT - 50, body_color=(155, 155, 155))
 
+create_swarm(SWARM_SIZE)
 
 def create_initial_trees():
     start_tree_y = HEIGHT * 0.9
@@ -99,15 +111,14 @@ def reset_simulation():
     """Resets track (applying current TrackConfig), car, camera, and roadside trees."""
     camera.reset()
     track.reset(config.track)
-    car.reset(MID_X, HEIGHT - 50)
-    car.update_sensors(track)
+    create_swarm(SWARM_SIZE)
     panel.notify_reset(track.seed)
     panel.set_track_inputs_enabled(True)
     return create_initial_trees()
 
 
 trees = create_initial_trees()
-car.update_sensors(track)
+
 race_state = "ready"  # "ready" -> "running" (on first Up press) -> "crashed"
 
 running = True
@@ -142,27 +153,64 @@ while running:
     steering = 0
 
     if keys[pygame.K_UP]:
-        throttle = 1
+        #throttle = 1
         if race_state == "ready":
             race_state = "running"
             panel.set_track_inputs_enabled(False)
-    if keys[pygame.K_DOWN]:
-        throttle = -1
-    if keys[pygame.K_LEFT]:
-        steering = -1
-    if keys[pygame.K_RIGHT]:
-        steering = 1
+    # if keys[pygame.K_DOWN]:
+    #     throttle = -1
+    # if keys[pygame.K_LEFT]:
+    #     steering = -1
+    # if keys[pygame.K_RIGHT]:
+    #     steering = 1
+
+    # alive_cars = [car for car in cars if car.alive]
+    # leader = cars[0]
+    # if race_state == "running":
+    #     if len(alive_cars) <= 0:
+    #         panel.set_track_inputs_enabled(True)
+    #         race_state = "crashed"
+    #     else:
+    #         for car in alive_cars:
+    #             (throttle, steering) = car.controller.get_controls(car)
+    #             car.update(throttle, steering)
+    #             car.check_collision(track)
+    #             car.update_sensors(track)
+
+    #         leader = max(alive_cars, key=lambda c: c.fitness)
+        
+    # else:
+    #     leader = max(cars, key=lambda c: c.fitness)
+
+    # camera.follow(leader.x, leader.y, MID_X, HEIGHT * 0.75)
 
     if race_state == "running":
-        car.update(throttle, steering)
-        if car.check_collision(track):
+        for car in cars:
+            if not car.alive:
+                continue
+            throttle, steering = car.controller.get_controls(car)
+            car.update(throttle, steering)
+            car.check_collision(track)
+            car.update_sensors(track)
+
+        if not any(car.alive for car in cars):
             race_state = "crashed"
             panel.set_track_inputs_enabled(True)
-        car.update_sensors(track)
+            # best_fitness = max(car.fitness for car in cars)
+            # avg_fitness = sum(car.fitness for car in cars) / len(cars)
+            # print(f"Round over | Best: {best_fitness:.1f} | Avg: {avg_fitness:.1f}")
 
-    camera.follow(car.x, car.y, MID_X, HEIGHT * 0.75)
+    alive_cars = [car for car in cars if car.alive]
+    leader = max(alive_cars or cars, key=lambda c: c.fitness)
+    camera.follow(leader.x, leader.y, MID_X, HEIGHT * 0.75)
 
-    track.update(camera, HEIGHT)
+    
+    keep_below_y = camera.get_world_y(HEIGHT)
+    if alive_cars:
+        tail_y = max(c.y for c in alive_cars)
+        keep_below_y = max(keep_below_y, tail_y + HEIGHT * 0.25)
+
+    track.update(camera, HEIGHT, keep_below_y=keep_below_y)
 
     while camera.get_screen_y(trees[-1].bottom_y) > 0 - (Tree.TRUE_HEIGHT + DECORATION_SPACING) * 5:
         next_tree_y = trees[-1].bottom_y - Tree.TRUE_HEIGHT - DECORATION_SPACING
@@ -171,7 +219,7 @@ while running:
             Tree, road_hw, track.get_center_x(next_tree_y), next_tree_y, road_hw + DECORATION_BAND_WIDTH
         )))
 
-    while trees and camera.get_screen_y(trees[0].bottom_y - Tree.TRUE_HEIGHT) > HEIGHT + (Tree.TRUE_HEIGHT + DECORATION_SPACING) * 5:
+    while trees and trees[0].bottom_y - Tree.TRUE_HEIGHT > keep_below_y + (Tree.TRUE_HEIGHT + DECORATION_SPACING) * 5:
         trees.pop(0)
 
     screen.fill(BG_COLOR)
@@ -181,11 +229,18 @@ while running:
     for tree in trees:
         tree.draw(screen, camera)
 
-    car.draw(screen, camera, config.debug)
+    for car in [car for car in cars if not car.alive]:
+        car.draw(screen, camera)
+
+    for car in alive_cars:
+        if (car != leader):
+            car.draw(screen, camera)
+
+    leader.draw(screen, camera, config.debug)
 
     pygame.display.flip()
 
-    panel.update_telemetry(car, race_state)
+    panel.update_telemetry(leader, race_state)
     panel.update()
     if panel.closed:
         running = False
