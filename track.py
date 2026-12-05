@@ -1,34 +1,43 @@
 import math
 import random
 
-from road import RoadSegment
 from camera import Camera
+from config import DebugConfig, TrackConfig
+from road import RoadSegment
 
 
 class Track:
     SEGMENT_HEIGHT = 10
-    ROAD_HALF_WIDTH = 90
-    WIDTH_VARIATION = 0.20      # +/-20% smooth perpendicular width fluctuation
-    CURVE_AMPLITUDE = 1.0
     STRAIGHT_START_LENGTH = 150
     MAX_SLOPE = 1.75            # ~60 degrees max road angle (inside car's +/-65 deg limit)
 
-    def __init__(self, start_x, start_y, half_width=None, curve_amplitude=None, width_variation=None, seed=None):
+    def __init__(self, start_x, start_y, track_config: TrackConfig = None):
         self.start_x = start_x
         self.start_y = start_y
-        self.half_width = half_width if half_width is not None else self.ROAD_HALF_WIDTH
-        self.curve_amplitude = curve_amplitude if curve_amplitude is not None else self.CURVE_AMPLITUDE
-        self.width_variation = width_variation if width_variation is not None else self.WIDTH_VARIATION
+        self.half_width = 0.0
+        self.curve_amplitude = 0.0
+        self.width_variation = 0.0
         self.seed = None
         self.waves = []
         self.width_wave = (0.0, 0.0)
         self.segments = []
 
-        self.reset(seed=seed)
+        self.reset(track_config or TrackConfig())
 
-    def reset(self, seed=None):
-        """Resets the track with a given seed, or generates a new random seed."""
-        self.seed = seed if seed is not None else random.randint(0, 999999)
+    def reset(self, track_config: TrackConfig = None):
+        """Snapshots track settings from TrackConfig and rebuilds the track."""
+        if track_config is not None:
+            self.half_width = track_config.half_width
+            self.curve_amplitude = track_config.curve_amplitude
+            self.width_variation = track_config.width_variation
+            self.seed = (
+                track_config.fixed_seed
+                if track_config.use_fixed_seed
+                else random.randint(0, 999999)
+            )
+        else:
+            self.seed = random.randint(0, 999999)
+
         rng = random.Random(self.seed)
 
         # Layered cosine waves: (signed_amplitude, frequency)
@@ -125,6 +134,7 @@ class Track:
         center_x = self.get_center_x(y)
         return abs(x - center_x) > self.get_half_width_at(y)
 
-    def draw(self, screen, camera):
+    def draw(self, screen, camera, debug_config: DebugConfig = None):
+        show_frame = debug_config.show_road_frames if debug_config is not None else False
         for road in self.segments:
-            road.draw(screen, camera)
+            road.draw(screen, camera, show_frame=show_frame)

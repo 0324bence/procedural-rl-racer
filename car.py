@@ -1,6 +1,7 @@
 import math
 
 import pygame
+from config import DebugConfig
 from sensor import Sensor
 
 class Car:
@@ -30,7 +31,6 @@ class Car:
     HELMET_COLOR = (255, 215, 0)       # bright yellow helmet
 
     CRASH_DARKEN_FACTOR = 0.4          # darkens car colors after crashing
-    DEBUG_HITBOX = False
     HITBOX_COLOR = (255, 255, 0)
 
     # Tapered F1 chassis + sidepods (traced clockwise around (0, 0))
@@ -209,9 +209,13 @@ class Car:
         self.x = new_x
         self.y = new_y
 
-    def draw(self, screen, camera):
-        # Draw sensor rays underneath the car body when debug overlay is active
-        self.sensors.draw(screen, camera, self)
+    def draw(self, screen, camera, debug_config: DebugConfig = None):
+        show_sensors = debug_config.show_sensors if debug_config is not None else False
+        show_hitbox = debug_config.show_hitbox if debug_config is not None else False
+
+        # Draw sensor rays underneath the car body when enabled
+        if show_sensors:
+            self.sensors.draw(screen, camera, self)
 
         sin_angle = math.sin(math.radians(self.angle))
         cos_angle = math.cos(math.radians(self.angle))
@@ -289,6 +293,6 @@ class Car:
         pygame.draw.circle(screen, helmet_color, camera.to_screen_coordinates(helmet_world), 3)
 
         # Debug collision bounding box
-        if self.DEBUG_HITBOX:
+        if show_hitbox:
             hitbox_screen = [camera.to_screen_coordinates(c) for c in self.get_corners()]
             pygame.draw.polygon(screen, self.HITBOX_COLOR, hitbox_screen, 1)

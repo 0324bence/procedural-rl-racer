@@ -5,8 +5,6 @@ class RoadSegment:
     EDGE_COLOR = (255, 255, 255)
     MID_LINE_COLOR = (255, 255, 255)
 
-    DEBUG_FRAME = False
-
     def __init__(self, bottom_half_width, top_half_width, bottom_mid_x, top_mid_x, bottom_y, height, has_mid_line=True):
         self.bottom_half_width = bottom_half_width
         self.top_half_width = top_half_width
@@ -23,7 +21,7 @@ class RoadSegment:
         self.top_left = (self.top_mid_x - self.top_half_width, self.top_y)
         self.top_right = (self.top_mid_x + self.top_half_width, self.top_y)
 
-    def draw(self, screen, camera):
+    def draw(self, screen, camera, show_frame=False):
         bl = camera.to_screen_coordinates(self.bottom_left)
         tl = camera.to_screen_coordinates(self.top_left)
         tr = camera.to_screen_coordinates(self.top_right)
@@ -40,5 +38,5 @@ class RoadSegment:
             top_mid = camera.to_screen_coordinates((self.top_mid_x, self.top_y))
             pygame.draw.line(screen, self.MID_LINE_COLOR, bottom_mid, top_mid, 2)
 
-        if self.DEBUG_FRAME:
+        if show_frame:
             pygame.draw.line(screen, (255, 0, 0), tl, tr, 1)

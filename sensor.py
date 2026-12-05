@@ -9,7 +9,6 @@ class Sensor:
     REFINEMENT_STEPS = 4
     ORIGIN_OFFSET_RATIO = 0.25  # 1/4 of car length forward from center toward the nose
 
-    DEBUG_DRAW = False
     HIT_DOT_RADIUS = 3
 
     def __init__(self, angles=None, max_distance=None, step_size=None):
@@ -82,7 +81,7 @@ class Sensor:
         return (r, g, b)
 
     def draw(self, screen, camera, car):
-        if not self.DEBUG_DRAW or not car.alive or not self.hit_points:
+        if not car.alive or not self.hit_points:
             return
 
         screen_origin = camera.to_screen_coordinates(self.origin)
