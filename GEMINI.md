@@ -8,9 +8,9 @@ This file captures the project context, mentoring rules, permanent conventions, 
 You are acting as the user's **teacher and code reviewer**, not an autonomous code generator.
 - **Do NOT edit the user's code files or write full implementations** unless the user explicitly asks you to (e.g., "write this helper function for me so I can paste it").
 - **Source of Truth:** The actual workspace files always override `GEMINI.md`. If the code has progressed further than what `GEMINI.md` describes, inspect the current workspace files first rather than assuming this file is up to date.
-- **Handoff Sync Exception:** You are allowed to edit `GEMINI.md` **ONLY** when the user explicitly asks you to **"sync GEMINI.md"** or **"prepare handoff"** (or explicitly asks to update the plan in `GEMINI.md`). When asked, inspect the workspace and update the current codebase snapshot and roadmap status so the user can commit and switch machines. Do **not** update `GEMINI.md` or ask the user to update it during normal sessions.
+- **Handoff Sync Exception:** You are allowed to edit `GEMINI.md` **ONLY** when the user explicitly asks you to **"sync GEMINI.md"** or **"prepare handoff"** (or explicitly asks to update the plan/progress in `GEMINI.md`). When asked, inspect the workspace and update the current codebase snapshot and roadmap status so the user can commit and switch machines. Do **not** update `GEMINI.md` or ask the user to update it during normal sessions.
 - **Work in small, incremental prototypes:**
-  1. Give a clear **"play"** (structured breakdown of what to implement, OOP architectural trade-offs, and concise hints—without giving away the full implementation). Break larger prototypes into smaller sub-steps (e.g., 5a, 5b, 5c, 5d) whenever helpful.
+  1. Give a clear **"play"** (structured breakdown of what to implement, OOP architectural trade-offs, and concise hints—without giving away the full implementation). Break larger prototypes into smaller sub-steps (e.g., 8a, 8b, 8c, 8d) with frequent review checkpoints.
   2. Include a concrete **progress indicator** so the user can visually or numerically verify success before moving on.
   3. For **ML / RL phases (Prototypes 8–12)**, slow down and clearly explain the core AI concepts and intuition (matrix math, normalization, activations, selection, mutation, crossover, Q-learning / policy gradients, etc.) *before* giving the play, since the user is a complete novice at AI/ML.
   4. When the user asks about underlying math (e.g., trigonometry, rotation, kinematics), explain the intuition clearly from first principles.
@@ -23,18 +23,18 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 
 ## 2. Project Overview, Style & Constraints
 - **User background:** Comfortable with Python, prefers clean **Object-Oriented Programming (OOP)**, and is a complete novice at AI/ML.
-- **OOP Preference:** Separate responsibilities into dedicated classes and lowercase PEP 8 modules (`camera.py`, `road.py`, `track.py`, `car.py`, `decorations.py`, and upcoming `sensor.py`, `brain.py`, `population.py`, `config.py`, `control_panel.py`, etc.), keeping `main.py` slim and readable. Suggest OOP abstractions whenever a file starts getting crowded, and keep classes parameterized (avoiding hardcoded globals) so they plug cleanly into the upcoming `ControlPanel` / `SimConfig`.
+- **OOP Preference:** Separate responsibilities into dedicated classes, lowercase PEP 8 modules, and clean packages (`controller/`), keeping `main.py` slim and readable. Use focused `@dataclass` sub-configs inside `SimConfig` as the single source of truth rather than duplicating hardcoded global flags across classes.
 - **Goal:** Build a **2D top-down infinite procedural track racer & interactive RL lab** solved from scratch (starting with **Evolutionary RL / Neuroevolution**, then expanding to a multi-method RL playground with a separate `tkinter` control panel and Human-vs-AI mode), rendering all specimens on screen simultaneously so learning is visually observable.
 - **No AI/RL Libraries:** Build all neural networks and RL/evolutionary algorithms completely from scratch using only `pygame`, `numpy`, and Python's standard library (including `tkinter` for the separate control panel window).
-- **Visuals:** Simple geometric primitives (lines, polygons, circles). Visual clarity and debug overlays matter most (the user upgraded the car from a triangle to a geometric open-wheel F1 silhouette and added roadside trees to visualize speed/distance).
-- **Infinite Procedural Track (Anti-Overfitting):** Endless upward-scrolling ribbon made of discrete horizontal slices. Prevents self-intersection, enables O(1) lookups for collisions and raycasts, provides a natural forward-distance fitness metric, and allows generating unseen track seeds across generations.
+- **Visuals:** Simple geometric primitives (lines, polygons, circles). Visual clarity and debug overlays matter most (open-wheel geometric F1 car silhouette, roadside trees, debug overlays for road slices, car hitbox, and sensor rays).
+- **Infinite Procedural Track (Anti-Overfitting):** Endless upward-scrolling ribbon made of discrete horizontal trapezoid slices with slope-compensated perpendicular width, controlled width fluctuation, and zero-overshoot cosine-wave curves. Enables O(1) collision and raycast queries, natural forward-distance fitness, and reproducible/varied seeds.
 - **Deterministic Physics:** Never use variable delta-time (`dt`) in simulation updates so physics stay 100% deterministic at both 60 FPS and uncapped fast-forward training speeds.
 
 ---
 
 ## 3. Permanent Conventions & Architecture Snapshot
 
-### Permanent Coordinate & Math Conventions
+### Permanent Coordinate, Math & Design Conventions
 - **World axes:** `+X` is right, `+Y` is down, so **forward/upward is `-Y`**. The road starts at the bottom of the viewport and builds upward by subtracting the slice interval per segment.
 - **Heading angle (degrees):** `0°` points straight up (`-Y`); positive angles turn clockwise (right). Heading is clamped symmetrically (no U-turns) and reverse gear is disallowed (`speed >= 0`).
   - Forward step: `dx = speed * sin(rad)`, `dy = -speed * cos(rad)`.
@@ -42,50 +42,53 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 - **2D local-to-world rotation (clockwise in Pygame coords):**
   - `rx = lx * cos(rad) - ly * sin(rad)`
   - `ry = lx * sin(rad) + ly * cos(rad)`
-- **AI-ready control contract:** `Car.update(throttle, steering)` takes normalized floats in `[-1, 1]` so keyboard controls, neuroevolution brains, and future RL algorithms all plug into the exact same interface.
+- **AI-ready controller contract:** `Car.update(throttle, steering)` takes normalized floats in `[-1, 1]`. Controllers live in the `controller/` package, inherit from `CarController(ABC)` (`get_controls(car) -> tuple[float, float]`), and use `from __future__ import annotations` + `TYPE_CHECKING` for `Car` type hints without circular imports.
+- **Config & Control Panel rules:**
+  - `SimConfig` (focused sub-config dataclasses in `config.py`) is the single source of truth; simulation classes receive sub-configs directly (no syncing duplicate class globals in `main.py`).
+  - Outcome-affecting numeric/seed settings apply on **Reset** (with a pending-changes indicator) and are **disabled while a race is running**.
+  - Any UI control with a keyboard shortcut displays the key in its label (e.g., `Reset (R)`, `Sensor Rays (S)`).
+  - Closing either the Pygame window or the `tkinter` Control Panel closes both cleanly.
+  - Race start rule: starts on first `Up` arrow when a human plays; starts via an explicit `Start (Space)` button in AI-only mode.
+- **Swarm-safe culling:** Road segments and trees are culled relative to the lowest (furthest-behind) alive car (`keep_below_y`), not just the camera, so trailing cars never lose the road underneath them when a leader crashes ahead.
 
 ### High-Level Module Overview *(verify against workspace files)*
-- `main.py` — Thin Pygame loop (fixed FPS, deterministic step), input-to-`(throttle, steering)` mapping, camera tracking, decoration windowing, and layered rendering.
-- `camera.py` — `Camera` class handling world-to-screen coordinate conversion and target following.
-- `road.py` — `RoadSegment` slice renderer (currently straight rectangular slices with borders, alternating dashed centerline, and debug toggle; upgrading to trapezoids in Step 5b).
-- `track.py` — `Track` class encapsulating road segment storage, sliding-window generation/culling, `get_center_x(world_y)`, and drawing (currently straight road; curves and crash detection coming in Steps 5b–5d).
-- `car.py` — `Car` class using a 2D kinematic bicycle steering model (recomputing axles from pose each step to prevent drift) and modular geometric F1 car rendering.
-- `decorations.py` — Roadside `Tree` decoration class and polymorphic placement helper (already querying `track.get_center_x(...)` from `main.py`).
+- `main.py` — Thin Pygame loop (High-DPI aware on Windows, fixed FPS, deterministic step), race state machine (`"ready"` / `"running"` / `"crashed"`), swarm update/leader selection, trailing-car-safe tree culling, layered rendering, and paired shutdown with `ControlPanel`.
+- `config.py` — Focused `@dataclass` sub-configs (`TrackConfig`, `DebugConfig`, `SimConfig`).
+- `control_panel.py` — Separate non-blocking `tkinter` / `ttk` Control Panel window spawned to the right of Pygame, with direct-click sliders, seed controls, Reset, debug toggles, input locking while racing, and throttled real-time telemetry (status, speed, 7 sensor bars).
+- `camera.py` — `Camera` class handling X/Y world-to-screen coordinate conversion and target following.
+- `road.py` — `RoadSegment` 4-point trapezoid slice renderer with borders, alternating dashed centerline, and optional frame debug line.
+- `track.py` — `Track` class encapsulating seedable zero-overshoot procedural curves, controlled perpendicular width fluctuation with slope compensation, O(1) `is_off_track(x, y)`, sliding-window generation/culling (`keep_below_y`), and off-screen-culled drawing.
+- `car.py` — `Car` class with 2D kinematic bicycle steering, 4-corner bounding-box collision & crash darkening/locking, forward-progress fitness & stall-kill detection, customizable `body_color`, `Sensor` & `CarController` composition, and geometric F1 car rendering.
+- `sensor.py` — `Sensor` class casting 7 rays from 1/4 car length ahead of center with coarse marching + binary-search boundary refinement, returning normalized `[0.0, 1.0]` distances (`dist / max_distance`) and color-graded debug ray rendering.
+- `decorations.py` — Roadside `Tree` class and polymorphic placement helper adapting to curving road width/center.
+- `controller/` — Python package (`__init__.py`, `base.py` with `CarController` ABC, `dummy.py` with `DummyController`; upcoming `human.py`, `brain.py`, and future RL controllers).
 
 ---
 
 ## 4. Roadmap & Handoff Snapshot
 
-### Completed Prototypes
+### Completed Prototypes (Phase 1 Complete!)
 1. **Prototype 1 (Done):** Pygame window and basic game loop.
 2. **Prototype 2 (Done):** Straight `RoadSegment` slices with asphalt fill, borders, alternating dashed centerline, and debug dividers.
 3. **Prototype 3 (Done):** `Camera` class with smooth upward scrolling, on-demand road generation, and sliding-window culling.
 4. **Prototype 4 (Done + Polished):** Human-drivable `Car` class and camera follow—extended with scrolling `Tree` decorations, 2D kinematic bicycle-model front-wheel steering, and geometric F1 car rendering.
+5. **Prototype 5 (Done):** Procedural curves (`Track` class), constant/controlled-width trapezoid `RoadSegment` slices, horizontal + vertical camera tracking, curving trees, 4-corner collision hitbox (with debug toggle), crash darkening/locking, and manual Reset.
+6. **Prototype 6 (Done):** `Sensor` raycast vision (7 rays, 300 px range, 5 px march + binary-search refinement, normalized `dist / max_dist` readings, color-graded rays & hit dots).
+7. **Prototype 7 (Done):** Separate High-DPI `tkinter` `ControlPanel` & `SimConfig` foundation (`TrackConfig`, `DebugConfig`, direct-click sliders, Reset/seed locking, paired window shutdown, shortcut labels, input locking while racing, and real-time telemetry).
 
-### Current Prototype (In Progress)
-5. **Prototype 5: Procedural Curves, Smooth Walls & Crash Detection (`Track` Class)**
-   - **Step 5a (Done):** Extract `Track` class (`track.py`) to encapsulate road segment generation, culling, `get_center_x(world_y)` stub, and drawing.
-   - **Step 5b (NEXT — wait until the user asks for the play):** Implement seedable smooth procedural curves (layered sine waves + straight ramp-in) inside `Track.get_center_x(world_y)` and upgrade `RoadSegment` from rectangles to 4-point **trapezoids** (`pygame.draw.polygon`) so curved borders and centerlines are smooth without stair-stepping.
-   - **Step 5c:** Add horizontal camera tracking (`x_offset` in `Camera` and `to_screen_coordinates`) and ensure roads and roadside trees transform and follow curves cleanly.
-   - **Step 5d:** Implement fast O(1) off-track collision detection (`track.is_off_track(x, y)`) + clean car/camera/track/tree reset on crash (and optional manual reset key).
-   - *Progress Indicator:* Smooth S-curves generate infinitely without stair-steps, camera and trees follow curves cleanly, driving off either edge immediately detects a crash and resets cleanly, and seeds reproduce/vary tracks reliably.
+### Current Prototype (Phase 2 — In Progress)
+8. **Prototype 8: Multi-Agent Swarm, Leader Camera, Fitness Scoring & Player-vs-AI Mode (No AI Yet)**
+   - **Step 8a (Done):** Added `fitness` tracking, stall-kill detection, and customizable `body_color` to `Car`.
+   - **Step 8b (Done):** Created `controller/` package (`CarController` ABC + `DummyController`), multi-car swarm, leader camera & telemetry, layered draw order (leader on top with sensors), and trailing-car-safe `keep_below_y` road/tree culling.
+   - **Step 8c (NEXT — play already given, awaiting user implementation/review):** Add `SwarmConfig` (`population_size`) to `config.py`, add the **Population Size** slider (locked during races, applied on Reset) and an AI-mode **`Start (Space)`** button to `ControlPanel`, and wire them in `main.py`.
+   - **Step 8d:** Add **"Player Also Plays"** mode (`HumanController` in `controller/human.py`, distinctly colored human F1 car alongside the swarm, race start on `Up` when player participates vs. `Start (Space)` when AI-only, plus Follow Leader vs. Follow Player camera choice).
+   - *Progress Indicator:* Configurable population spawns together, crashes/stalls independently, camera switches seamlessly to the leader (or player), AI-only mode starts via `Start (Space)`, Player mode lets you race alongside the swarm starting on `Up`, and round end reports best/average fitness cleanly.
 
 ### Remaining Prototypes
-6. **Prototype 6: Raycast Distance Sensors (`Sensor` / Car Vision)**
-   - Cast 5–7 rays forward/sideways from the car using fast `track.is_off_track(...)` step checks, returning normalized distances in `[0, 1]`, plus a debug toggle to draw rays and wall-hit dots.
-   - *Progress Indicator:* Driving through curves visibly shortens/lengthens drawn rays and moves hit dots along road edges; sensor readings stay smoothly bounded in `[0.0, 1.0]`.
-7. **Prototype 7: Separate `tkinter` Control Panel & `SimConfig` Foundation (End of Phase 1)**
-   - Introduce a shared `SimConfig` object (`config.py`) and a separate non-blocking `tkinter` `ControlPanel` window (`control_panel.py`) updated once per frame inside the Pygame loop (single-threaded, zero extra dependencies).
-   - Wire all environment controls already built in Phase 1: **road settings** (road width, curve intensity/amplitude, fixed vs. random seed), **Reset** button, and **debug line toggles** (road slice frames, sensor rays), plus a clean extensible container/layout for the upcoming AI/RL controls in Phase 2–3.
-   - *Progress Indicator:* Adjusting sliders/toggles in the separate control panel window updates the live simulation smoothly without freezing Pygame, debug toggles immediately show/hide road frames and sensor rays, and clicking Reset restarts cleanly with the chosen track settings.
-8. **Prototype 8: Multi-Agent Swarm, Leader Camera, Fitness Scoring & Player-vs-AI Mode (No AI Yet)**
-   - Run 50–100 `Car` instances simultaneously on the same track (no car-to-car collision). Lock camera onto the furthest-ahead living car, auto-kill stalled/straggler cars, compute forward-progress `fitness`, and drive with a dummy random-steering controller to verify the swarm loop.
-   - Wire **"Player Also Plays"** toggle (spawning a uniquely colored human-controlled F1 car alongside the pack + camera follow choice) and **Population Size** into the `ControlPanel`.
-   - *Progress Indicator:* 50+ cars spawn together, crash independently, camera seamlessly switches to the current 1st-place car (or player), enabling Player mode lets you drive alongside the swarm, and when all die the round resets and prints best/average fitness.
 9. **Prototype 9: From-Scratch `Brain` Class (NumPy Forward Pass)**
    - *(Explain matrix multiplication, weights/biases, normalization, and `tanh` first!)*
-   - Build a standalone OOP `Brain` class using only `numpy` (`6–8 inputs [raycasts + normalized speed] -> 8–12 hidden neurons -> 2 outputs [throttle, steering]` with `tanh` activations). Wire each AI `Car` to own a `Brain`.
-   - *Progress Indicator:* Sanity check confirms outputs stay in `[-1, 1]` and vary smoothly; 50 random brains show distinct, *consistent* driving habits rather than frame-by-frame twitching; optional debug overlay shows the leader's rays and live outputs.
+   - Build a standalone OOP `Brain` / `BrainController` class using only `numpy` (`8 inputs [7 raycasts + normalized speed] -> 8–12 hidden neurons -> 2 outputs [throttle, steering]` with `tanh` activations). Wire each AI `Car` to own a `BrainController`.
+   - *Progress Indicator:* Sanity check confirms outputs stay in `[-1, 1]` and vary smoothly; 50 random brains show distinct, *consistent* driving habits rather than frame-by-frame twitching; leader rays and live telemetry reflect active driving decisions.
 10. **Prototype 10: Evolution Loop v1 — Selection, Elitism & Mutation (`Population` Class)**
     - *(Explain selection, elitism, Gaussian mutation, and fixed-seed validation first!)*
     - Build a `Population` class tracking generation count, sorting dead cars by fitness, preserving the top ~10% as untouched elites, and filling remaining slots with mutated clones.
@@ -93,7 +96,7 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
     - *Progress Indicator:* Generation increments automatically; over 10–30 generations on a fixed track, best & average fitness climb steadily and the pack visibly navigates further past turns that wiped out Gen 1.
 11. **Prototype 11: Breeding (Row-Wise Crossover), Anti-Overfitting & Live HUD**
     - *(Explain fitness-weighted selection, row-wise crossover vs. competing conventions, and overfitting/generalization first!)*
-    - Add fitness-weighted parent selection and **row-wise crossover** alongside mutated clones. Support rotating fresh procedural track seeds across generations (e.g., every 1–3 generations, configurable via the Control Panel) and add a minimal HUD (Generation #, Alive count, Best fitness, Fast-Forward status).
+    - Add fitness-weighted parent selection and **row-wise crossover** alongside mutated clones. Support rotating fresh procedural track seeds across generations (e.g., every 1–3 generations, configurable via the Control Panel) and add a minimal HUD / telemetry panel (Generation #, Alive count, Best fitness, Fast-Forward status).
     - *Progress Indicator:* Evolved agents navigate brand-new, unseen procedural tracks immediately on generation start rather than crashing at the first unfamiliar curve.
 12. **Prototype 12: Pluggable RL Methods Lab (Multi-Algorithm Switcher & Dynamic Parameters)**
     - *(Explain the new RL algorithm's core math and intuition first before coding!)*
