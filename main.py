@@ -5,7 +5,7 @@ from camera import Camera
 from car import Car
 from config import SimConfig
 from control_panel import ControlPanel
-from controller import DummyController
+from controller import DummyController, TestController
 from decorations import Tree, get_random_decoration_position
 from track import Track
 
@@ -73,7 +73,7 @@ cars = []
 
 def create_swarm(count):
     global cars
-    cars = [Car(MID_X, HEIGHT - 50, controller=DummyController()) for _ in range(count)]
+    cars = [Car(MID_X, HEIGHT - 50, controller=TestController()) for _ in range(count)]
     for car in cars:
         car.update_sensors(track)
 
