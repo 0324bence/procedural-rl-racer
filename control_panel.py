@@ -8,36 +8,40 @@ from sensor import Sensor
 class ControlPanel:
     TELEMETRY_REFRESH_FRAMES = 3  # ~20 Hz telemetry updates at 60 FPS
 
-    def __init__(self, config: SimConfig, on_reset, active_seed=None, position=None):
+    def __init__(self, config: SimConfig, on_reset, on_start=None, active_seed=None, position=None):
         self.config = config
         self.on_reset = on_reset
+        self.on_start = on_start
         self.closed = False
 
-        self._track_inputs_enabled = True
+        self._inputs_enabled = True
+        self._start_enabled = True
         self._frame_counter = 0
         self._last_race_state = None
-        self._applied_snapshot = self._snapshot_track_config()
+        self._applied_snapshot = self._snapshot_config()
 
         self.root = tk.Tk()
         self.root.title("Racer Control Panel")
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        self._track_widgets = []
+        self._locked_widgets = []
         self._build_ui(active_seed)
 
         if position is not None:
             self.root.update_idletasks()
             self.root.geometry(f"+{int(position[0])}+{int(position[1])}")
 
-    def _snapshot_track_config(self):
+    def _snapshot_config(self):
         t = self.config.track
+        s = self.config.swarm
         return (
             round(t.half_width, 2),
             round(t.curve_amplitude, 2),
             round(t.width_variation, 2),
             t.use_fixed_seed,
             t.fixed_seed,
+            s.population_size,
         )
 
     def _build_ui(self, active_seed):
@@ -45,16 +49,17 @@ class ControlPanel:
         container.grid(row=0, column=0, sticky="nsew")
 
         self._build_track_section(container, active_seed)
+        self._build_swarm_section(container)
         self._build_controls_section(container)
         self._build_debug_section(container)
         self._build_telemetry_section(container)
 
         hint = ttk.Label(
             container,
-            text="Drive: Arrow Keys   |   Quit: Esc",
+            text="Start: Space   |   Reset: R   |   Quit: Esc",
             foreground="#666666",
         )
-        hint.grid(row=4, column=0, pady=(8, 0))
+        hint.grid(row=5, column=0, pady=(8, 0))
 
     def _build_track_section(self, parent, active_seed):
         frame = ttk.LabelFrame(parent, text="Track Settings (Apply on Reset)", padding=10)
@@ -119,23 +124,46 @@ class ControlPanel:
         self.active_seed_lbl = ttk.Label(frame, text=f"Active Seed: {active_seed}", foreground="#444444")
         self.active_seed_lbl.grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        self._track_widgets = [width_scale, curve_scale, var_scale, self.fixed_seed_cb, self.lock_seed_btn]
+        self._locked_widgets.extend([width_scale, curve_scale, var_scale, self.fixed_seed_cb, self.lock_seed_btn])
         self._update_seed_entry_state()
+
+    def _build_swarm_section(self, parent):
+        frame = ttk.LabelFrame(parent, text="Swarm Settings (Apply on Reset)", padding=10)
+        frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        frame.columnconfigure(1, weight=1)
+
+        # Population size slider
+        self.pop_var = tk.DoubleVar(value=self.config.swarm.population_size)
+        self.pop_value_lbl = ttk.Label(frame, text=f"{self.config.swarm.population_size}", width=7, anchor="e")
+        ttk.Label(frame, text="Population Size:").grid(row=0, column=0, sticky="w", pady=2)
+        pop_scale = ttk.Scale(
+            frame, from_=1, to=100, orient="horizontal", length=160,
+            variable=self.pop_var, command=self._on_population_change,
+        )
+        pop_scale.grid(row=0, column=1, padx=8, sticky="ew")
+        self._bind_direct_slider_click(pop_scale, self.pop_var, self._on_population_change)
+        self.pop_value_lbl.grid(row=0, column=2, sticky="e")
+
+        self._locked_widgets.append(pop_scale)
 
     def _build_controls_section(self, parent):
         frame = ttk.Frame(parent)
-        frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
         frame.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
+
+        self.start_btn = ttk.Button(frame, text="Start (Space)", command=self._handle_start_click)
+        self.start_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
 
         self.reset_btn = ttk.Button(frame, text="Reset (R)", command=self._handle_reset_click)
-        self.reset_btn.grid(row=0, column=0, sticky="ew")
+        self.reset_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
         self.pending_lbl = ttk.Label(frame, text="", foreground="#c46a00")
-        self.pending_lbl.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        self.pending_lbl.grid(row=1, column=0, columnspan=2, sticky="w", pady=(3, 0))
 
     def _build_debug_section(self, parent):
         frame = ttk.LabelFrame(parent, text="Debug Overlays", padding=10)
-        frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        frame.grid(row=3, column=0, sticky="ew", pady=(0, 8))
 
         self.road_frames_var = tk.BooleanVar(value=self.config.debug.show_road_frames)
         self.hitbox_var = tk.BooleanVar(value=self.config.debug.show_hitbox)
@@ -154,29 +182,37 @@ class ControlPanel:
         ).grid(row=2, column=0, sticky="w", pady=1)
 
     def _build_telemetry_section(self, parent):
-        frame = ttk.LabelFrame(parent, text="Live Telemetry", padding=10)
-        frame.grid(row=3, column=0, sticky="ew")
+        frame = ttk.LabelFrame(parent, text="Live Telemetry (Leader)", padding=10)
+        frame.grid(row=4, column=0, sticky="ew")
         frame.columnconfigure(1, weight=1)
 
         # Race status
-        ttk.Label(frame, text="Status:").grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ttk.Label(frame, text="Status:").grid(row=0, column=0, sticky="w", pady=(0, 2))
         self.status_lbl = ttk.Label(frame, text="Ready", font=("TkDefaultFont", 9, "bold"), foreground="#1a5fb4")
-        self.status_lbl.grid(row=0, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(0, 4))
+        self.status_lbl.grid(row=0, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(0, 2))
+
+        # Alive & fitness summary
+        stats_row = ttk.Frame(frame)
+        stats_row.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        self.alive_lbl = ttk.Label(stats_row, text="Alive: 0 / 0")
+        self.alive_lbl.pack(side="left")
+        self.fitness_lbl = ttk.Label(stats_row, text="Fitness: 0.0")
+        self.fitness_lbl.pack(side="right")
 
         # Speed bar
-        ttk.Label(frame, text="Speed:").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Label(frame, text="Speed:").grid(row=2, column=0, sticky="w", pady=2)
         self.speed_bar = ttk.Progressbar(frame, orient="horizontal", length=160, mode="determinate", maximum=100)
-        self.speed_bar.grid(row=1, column=1, padx=8, sticky="ew")
+        self.speed_bar.grid(row=2, column=1, padx=8, sticky="ew")
         self.speed_lbl = ttk.Label(frame, text="0.0", width=7, anchor="e")
-        self.speed_lbl.grid(row=1, column=2, sticky="e")
+        self.speed_lbl.grid(row=2, column=2, sticky="e")
 
         # Sensor bars
-        ttk.Separator(frame, orient="horizontal").grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 6))
+        ttk.Separator(frame, orient="horizontal").grid(row=3, column=0, columnspan=3, sticky="ew", pady=(6, 6))
 
         self.sensor_bars = []
         self.sensor_labels = []
         for idx, angle in enumerate(Sensor.DEFAULT_ANGLES):
-            row = 3 + idx
+            row = 4 + idx
             sign = "+" if angle > 0 else ""
             ttk.Label(frame, text=f"Ray {sign}{angle}°:").grid(row=row, column=0, sticky="w", pady=1)
             bar = ttk.Progressbar(frame, orient="horizontal", length=160, mode="determinate", maximum=100)
@@ -225,6 +261,12 @@ class ControlPanel:
         self.var_width_lbl.config(text=f"{val * 100:.0f}%")
         self._refresh_pending_indicator()
 
+    def _on_population_change(self, value):
+        val = max(1, round(float(value)))
+        self.config.swarm.population_size = val
+        self.pop_value_lbl.config(text=f"{val}")
+        self._refresh_pending_indicator()
+
     def _on_fixed_seed_toggle(self):
         self.config.track.use_fixed_seed = self.fixed_seed_var.get()
         self._update_seed_entry_state()
@@ -253,6 +295,10 @@ class ControlPanel:
         self.config.debug.show_hitbox = self.hitbox_var.get()
         self.config.debug.show_sensors = self.sensors_var.get()
 
+    def _handle_start_click(self):
+        if self.on_start is not None:
+            self.on_start()
+
     def _handle_reset_click(self):
         # Ensure seed entry displays a valid integer before resetting
         self.seed_str_var.set(str(self.config.track.fixed_seed))
@@ -260,33 +306,41 @@ class ControlPanel:
             self.on_reset()
 
     def _update_seed_entry_state(self):
-        entry_enabled = self._track_inputs_enabled and self.config.track.use_fixed_seed
+        entry_enabled = self._inputs_enabled and self.config.track.use_fixed_seed
         self.seed_entry.configure(state="normal" if entry_enabled else "disabled")
 
     def _refresh_pending_indicator(self):
-        if self._snapshot_track_config() != self._applied_snapshot:
+        if self._snapshot_config() != self._applied_snapshot:
             self.pending_lbl.config(text="Pending changes — press Reset (R)")
         else:
             self.pending_lbl.config(text="")
 
-    def set_track_inputs_enabled(self, enabled):
-        """Enables or disables all track-affecting inputs (locked while a race is running)."""
-        if self.closed or enabled == self._track_inputs_enabled:
+    def set_inputs_enabled(self, enabled):
+        """Enables or disables all outcome-affecting inputs (locked while a race is running)."""
+        if self.closed or enabled == self._inputs_enabled:
             return
-        self._track_inputs_enabled = enabled
+        self._inputs_enabled = enabled
         state = "normal" if enabled else "disabled"
-        for widget in self._track_widgets:
+        for widget in self._locked_widgets:
             widget.configure(state=state)
         self._update_seed_entry_state()
 
+    def set_start_enabled(self, enabled):
+        """Enables or disables the Start (Space) button (only enabled while Ready)."""
+        if self.closed or enabled == self._start_enabled:
+            return
+        self._start_enabled = enabled
+        self.start_btn.configure(state="normal" if enabled else "disabled")
+
     def notify_reset(self, active_seed):
-        """Updates active seed display and clears the pending-changes indicator after reset."""
+        """Updates active seed display, clears pending-changes notice, and re-enables Start."""
         if self.closed:
             return
         self._active_seed = active_seed
         self.active_seed_lbl.config(text=f"Active Seed: {active_seed}")
-        self._applied_snapshot = self._snapshot_track_config()
+        self._applied_snapshot = self._snapshot_config()
         self._refresh_pending_indicator()
+        self.set_start_enabled(True)
 
     def sync_debug_checkboxes(self):
         """Syncs UI checkboxes when debug flags are toggled via keyboard shortcuts."""
@@ -296,8 +350,8 @@ class ControlPanel:
         self.hitbox_var.set(self.config.debug.show_hitbox)
         self.sensors_var.set(self.config.debug.show_sensors)
 
-    def update_telemetry(self, car, race_state):
-        """Refreshes live car status, speed, and sensor bars (throttled to keep 60 FPS)."""
+    def update_telemetry(self, car, race_state, alive_count=None, total_count=None):
+        """Refreshes live status, swarm counts, fitness, speed, and sensor bars (~20 Hz)."""
         if self.closed:
             return
 
@@ -309,12 +363,16 @@ class ControlPanel:
         if state_changed:
             self._last_race_state = race_state
             status_styles = {
-                "ready": ("Ready (Press Up to start)", "#1a5fb4"),
+                "ready": ("Ready (Press Space or Start)", "#1a5fb4"),
                 "running": ("Running", "#26a269"),
-                "crashed": ("Crashed (Press R to reset)", "#c01c28"),
+                "crashed": ("Finished (Press R to reset)", "#c01c28"),
             }
             text, color = status_styles.get(race_state, (race_state, "#444444"))
             self.status_lbl.config(text=text, foreground=color)
+
+        if alive_count is not None and total_count is not None:
+            self.alive_lbl.config(text=f"Alive: {alive_count} / {total_count}")
+        self.fitness_lbl.config(text=f"Fitness: {car.fitness:.1f}")
 
         speed_pct = (car.speed / car.MAX_SPEED) * 100 if car.MAX_SPEED > 0 else 0
         self.speed_bar["value"] = speed_pct
