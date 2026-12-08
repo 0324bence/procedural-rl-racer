@@ -1,4 +1,5 @@
 import math
+import numpy as np
 import pygame
 
 
@@ -6,7 +7,6 @@ class Sensor:
     DEFAULT_ANGLES = (-75, -45, -20, 0, 20, 45, 75)
     MAX_DISTANCE = 300
     STEP_SIZE = 5
-    REFINEMENT_STEPS = 4
     ORIGIN_OFFSET_RATIO = 0.25  # 1/4 of car length forward from center toward the nose
 
     HIT_DOT_RADIUS = 3
@@ -16,61 +16,69 @@ class Sensor:
         self.max_distance = max_distance if max_distance is not None else self.MAX_DISTANCE
         self.step_size = step_size if step_size is not None else self.STEP_SIZE
 
+        # Precompute fixed NumPy ray angles and sample distances starting at 0.0 (the ray origin)
+        self._angles_rad = np.radians(self.angles)
+        self._sample_dists = np.arange(0.0, self.max_distance + 1e-9, self.step_size, dtype=np.float64)
+        self._num_rays = len(self.angles)
+
         self.origin = (0, 0)
-        self.readings = [1.0] * len(self.angles)
+        self.readings = [1.0] * self._num_rays
         self.hit_points = []
 
     def reset(self):
         """Clears cached sensor readings and hit points."""
-        self.readings = [1.0] * len(self.angles)
+        self.readings = [1.0] * self._num_rays
         self.hit_points = []
 
     def get_origin(self, car):
         """Returns the world-space ray origin positioned 1/4 of the car's length ahead of center."""
         return car.rotate_point((0, -car.LENGTH * self.ORIGIN_OFFSET_RATIO), (car.x, car.y), car.angle)
 
-    def _cast_ray(self, origin, world_angle, track):
-        ox, oy = origin
-        if track.is_off_track(ox, oy):
-            return 0.0, origin
-
-        rad = math.radians(world_angle)
-        dx = math.sin(rad)
-        dy = -math.cos(rad)
-
-        dist = self.step_size
-        while dist <= self.max_distance:
-            px = ox + dx * dist
-            py = oy + dy * dist
-            if track.is_off_track(px, py):
-                # Binary-search refinement between last clear step and hit step
-                low = dist - self.step_size
-                high = dist
-                for _ in range(self.REFINEMENT_STEPS):
-                    mid = (low + high) / 2
-                    if track.is_off_track(ox + dx * mid, oy + dy * mid):
-                        high = mid
-                    else:
-                        low = mid
-                hit_dist = (low + high) / 2
-                return hit_dist / self.max_distance, (ox + dx * hit_dist, oy + dy * hit_dist)
-            dist += self.step_size
-
-        return 1.0, (ox + dx * self.max_distance, oy + dy * self.max_distance)
-
     def update(self, car, track):
-        """Casts all rays against the track and returns normalized readings in [0.0, 1.0]."""
-        self.origin = self.get_origin(car)
-        readings = []
-        hit_points = []
+        """Casts all rays in a single vectorized NumPy pass and interpolates exact wall hits."""
+        ox, oy = self.get_origin(car)
+        self.origin = (ox, oy)
 
-        for rel_angle in self.angles:
-            reading, hit_point = self._cast_ray(self.origin, car.angle + rel_angle, track)
-            readings.append(reading)
-            hit_points.append(hit_point)
+        # Unit direction vectors for all rays: shape (num_rays,)
+        world_rads = math.radians(car.angle) + self._angles_rad
+        dx = np.sin(world_rads)
+        dy = -np.cos(world_rads)
 
-        self.readings = readings
-        self.hit_points = hit_points
+        # Sample every step along every ray in one broadcast: shape (num_rays, num_steps)
+        xs = ox + dx[:, None] * self._sample_dists[None, :]
+        ys = oy + dy[:, None] * self._sample_dists[None, :]
+
+        # Signed margin: >= 0 inside road, < 0 off-track
+        margins = track.get_margins_array(xs, ys)
+        off_track = margins < 0.0
+
+        has_hit = off_track.any(axis=1)
+        first_idx = off_track.argmax(axis=1)
+
+        hit_dists = np.full(self._num_rays, self.max_distance, dtype=np.float64)
+
+        # Interpolate the exact zero-crossing between the last clear step and first hit step
+        hit_rays = np.nonzero(has_hit)[0]
+        if hit_rays.size > 0:
+            idxs = first_idx[hit_rays]
+            valid = idxs > 0
+            # Rays whose origin (idx == 0) is already off-track get distance 0.0
+            hit_dists[hit_rays[~valid]] = 0.0
+
+            if valid.any():
+                v_rays = hit_rays[valid]
+                v_idxs = idxs[valid]
+                m_prev = margins[v_rays, v_idxs - 1]
+                m_hit = margins[v_rays, v_idxs]
+                denom = m_prev - m_hit
+                frac = np.where(denom > 0.0, m_prev / denom, 0.0)
+                hit_dists[v_rays] = self._sample_dists[v_idxs - 1] + frac * self.step_size
+
+        end_xs = ox + dx * hit_dists
+        end_ys = oy + dy * hit_dists
+
+        self.readings = (hit_dists / self.max_distance).tolist()
+        self.hit_points = list(zip(end_xs.tolist(), end_ys.tolist()))
         return self.readings
 
     def _reading_to_color(self, reading):

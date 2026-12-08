@@ -1,5 +1,6 @@
 import math
 import random
+import numpy as np
 
 from camera import Camera
 from config import DebugConfig, TrackConfig
@@ -135,6 +136,31 @@ class Track:
         """Returns True if the world point (x, y) lies outside the road boundaries."""
         center_x = self.get_center_x(y)
         return abs(x - center_x) > self.get_half_width_at(y)
+
+    def get_margins_array(self, xs, ys):
+        """Vectorized signed road margin (half_width - |x - center_x|): >= 0 inside road, < 0 off-track."""
+        dist = np.maximum(0.0, (self.start_y - self.STRAIGHT_START_LENGTH) - ys)
+
+        offset = np.zeros_like(dist, dtype=np.float64)
+        dx_ddist = np.zeros_like(dist, dtype=np.float64)
+        for amplitude, frequency in self.waves:
+            angle = frequency * dist
+            offset += amplitude * (1.0 - np.cos(angle))
+            dx_ddist += amplitude * frequency * np.sin(angle)
+
+        center_x = self.start_x + self.curve_amplitude * offset
+        slope = -self.curve_amplitude * dx_ddist
+
+        dist_w = np.maximum(0.0, (self.start_y - self.STRAIGHT_START_LENGTH - 250) - ys)
+        width_freq, sign = self.width_wave
+        perp_half_width = self.half_width * (1.0 + self.width_variation * np.sin(width_freq * dist_w) * sign)
+        half_width = perp_half_width * np.sqrt(1.0 + slope * slope)
+
+        return half_width - np.abs(xs - center_x)
+
+    def is_off_track_array(self, xs, ys):
+        """Vectorized off-track check for NumPy arrays of world (xs, ys) coordinates."""
+        return self.get_margins_array(xs, ys) < 0.0
 
     def draw(self, screen, camera:Camera, debug_config: DebugConfig = None):
         show_frame = debug_config.show_road_frames if debug_config is not None else False
