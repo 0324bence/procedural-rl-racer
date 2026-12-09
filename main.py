@@ -5,8 +5,9 @@ from camera import Camera
 from car import Car
 from config import SimConfig
 from control_panel import ControlPanel
-from controller import DummyController, TestController
+from controller import CarController
 from decorations import Tree, get_random_decoration_position
+from settings_store import SettingsStore
 from track import Track
 
 # Enable sharp High-DPI rendering on Windows before creating Pygame / tkinter windows
@@ -29,9 +30,9 @@ PANEL_GAP = 12
 try:
     screen_w = ctypes.windll.user32.GetSystemMetrics(0)
     screen_h = ctypes.windll.user32.GetSystemMetrics(1)
-    est_panel_w = 420
+    est_panel_w = 760
     win_x = max(40, (screen_w - (WIDTH + PANEL_GAP + est_panel_w)) // 2)
-    win_y = max(40, (screen_h - HEIGHT) // 2)
+    win_y = max(40, (screen_h - HEIGHT) // 4)
 except Exception:
     win_x, win_y = 100, 100
 
@@ -64,7 +65,11 @@ def get_panel_spawn_position():
     return (win_x + WIDTH + PANEL_GAP, win_y)
 
 
+controllers = CarController.get_registered()
 config = SimConfig()
+settings_store = SettingsStore()
+loaded_saved_settings = settings_store.load(config, controllers)
+
 camera = Camera()
 road_start = (MID_X, HEIGHT)
 track = Track(road_start[0], road_start[1], config.track)
@@ -73,7 +78,9 @@ cars = []
 
 def create_swarm(count):
     global cars
-    cars = [Car(MID_X, HEIGHT - 50, controller=TestController()) for _ in range(count)]
+    controller_cls = controllers[config.controller.selected_key]
+    controller_settings = config.controller.get_settings(controller_cls)
+    cars = [Car(MID_X, HEIGHT - 50, controller=controller_cls(controller_settings)) for _ in range(count)]
     for car in cars:
         car.update_sensors(track)
 
@@ -102,14 +109,26 @@ def request_start():
     start_requested = True
 
 
+def save_settings():
+    settings_store.save(config, controllers)
+
+
+def restore_default_settings():
+    config.reset_to_defaults(controllers)
+
+
 create_swarm(config.swarm.population_size)
 trees = create_initial_trees()
 
 panel = ControlPanel(
     config,
+    controllers=controllers,
     on_reset=request_reset,
     on_start=request_start,
+    on_save=save_settings,
+    on_restore_defaults=restore_default_settings,
     active_seed=track.seed,
+    loaded_from_file=loaded_saved_settings,
     position=get_panel_spawn_position(),
 )
 

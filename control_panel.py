@@ -2,22 +2,45 @@ import tkinter as tk
 from tkinter import ttk
 
 from config import SimConfig
+from controller import BoolParam, CarController, NumberParam, SliderParam
 from sensor import Sensor
 
 
 class ControlPanel:
     TELEMETRY_REFRESH_FRAMES = 3  # ~20 Hz telemetry updates at 60 FPS
 
-    def __init__(self, config: SimConfig, on_reset, on_start=None, active_seed=None, position=None):
+    def __init__(
+        self,
+        config: SimConfig,
+        controllers: dict[str, type[CarController]],
+        on_reset,
+        on_start=None,
+        on_save=None,
+        on_restore_defaults=None,
+        active_seed=None,
+        loaded_from_file: bool = False,
+        position=None,
+    ):
         self.config = config
+        self.controllers = controllers
         self.on_reset = on_reset
         self.on_start = on_start
+        self.on_save = on_save
+        self.on_restore_defaults = on_restore_defaults
         self.closed = False
 
         self._inputs_enabled = True
         self._start_enabled = True
         self._frame_counter = 0
         self._last_race_state = None
+        self._syncing = False
+
+        # Ordered mapping between display names and stable controller keys
+        ordered = sorted(controllers.values(), key=lambda cls: (cls.NAME or cls.KEY).lower())
+        self._name_by_key = {cls.KEY: (cls.NAME or cls.KEY) for cls in ordered}
+        self._key_by_name = {name: key for key, name in self._name_by_key.items()}
+        self._display_names = [self._name_by_key[cls.KEY] for cls in ordered]
+
         self._applied_snapshot = self._snapshot_config()
 
         self.root = tk.Tk()
@@ -26,15 +49,33 @@ class ControlPanel:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self._locked_widgets = []
-        self._build_ui(active_seed)
+        self._dynamic_locked_widgets = []
+        self._dynamic_vars = []
+        self._number_entries = []
+
+        self._build_ui(active_seed, loaded_from_file)
 
         if position is not None:
             self.root.update_idletasks()
             self.root.geometry(f"+{int(position[0])}+{int(position[1])}")
 
+    def _active_controller_cls(self) -> type[CarController]:
+        key = self.config.controller.selected_key
+        if key in self.controllers:
+            return self.controllers[key]
+        first_key = next(iter(self.controllers))
+        self.config.controller.selected_key = first_key
+        return self.controllers[first_key]
+
     def _snapshot_config(self):
         t = self.config.track
         s = self.config.swarm
+        cls = self._active_controller_cls()
+        settings = self.config.controller.get_settings(cls)
+        active_params = tuple(
+            (param.key, param.coerce(settings.get(param.key, param.default)))
+            for param in cls.PARAMS
+        )
         return (
             round(t.half_width, 2),
             round(t.curve_amplitude, 2),
@@ -42,24 +83,39 @@ class ControlPanel:
             t.use_fixed_seed,
             t.fixed_seed,
             s.population_size,
+            cls.KEY,
+            active_params,
         )
 
-    def _build_ui(self, active_seed):
+    def _build_ui(self, active_seed, loaded_from_file: bool):
         container = ttk.Frame(self.root, padding=12)
         container.grid(row=0, column=0, sticky="nsew")
 
-        self._build_track_section(container, active_seed)
-        self._build_swarm_section(container)
-        self._build_controls_section(container)
-        self._build_debug_section(container)
-        self._build_telemetry_section(container)
+        left_col = ttk.Frame(container)
+        left_col.grid(row=0, column=0, sticky="n")
+
+        right_col = ttk.Frame(container)
+        right_col.grid(row=0, column=1, sticky="ns", padx=(12, 0))
+        right_col.columnconfigure(0, weight=1, minsize=310)
+
+        # Column 1 (left): Track, Swarm, Run Controls, Debug, Telemetry
+        self._build_track_section(left_col, active_seed)
+        self._build_swarm_section(left_col)
+        self._build_controls_section(left_col)
+        self._build_debug_section(left_col)
+        self._build_telemetry_section(left_col)
 
         hint = ttk.Label(
-            container,
+            left_col,
             text="Start: Space   |   Reset: R   |   Quit: Esc",
             foreground="#666666",
         )
         hint.grid(row=5, column=0, pady=(8, 0))
+
+        # Column 2 (right): Controller Selector, Dynamic Settings, Persistence
+        self._build_controller_selector_section(right_col)
+        self._build_controller_params_section(right_col)
+        self._build_persistence_section(right_col, loaded_from_file)
 
     def _build_track_section(self, parent, active_seed):
         frame = ttk.LabelFrame(parent, text="Track Settings (Apply on Reset)", padding=10)
@@ -222,6 +278,168 @@ class ControlPanel:
             self.sensor_bars.append(bar)
             self.sensor_labels.append(val_lbl)
 
+    def _build_controller_selector_section(self, parent):
+        frame = ttk.LabelFrame(parent, text="Controller (Apply on Reset)", padding=10)
+        frame.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        frame.columnconfigure(1, weight=1)
+
+        active_cls = self._active_controller_cls()
+        self.controller_name_var = tk.StringVar(value=self._name_by_key[active_cls.KEY])
+
+        ttk.Label(frame, text="Model:").grid(row=0, column=0, sticky="w", pady=2)
+        self.controller_combo = ttk.Combobox(
+            frame,
+            textvariable=self.controller_name_var,
+            values=self._display_names,
+            state="readonly",
+            width=22,
+        )
+        self.controller_combo.grid(row=0, column=1, padx=(8, 0), sticky="ew")
+        self.controller_combo.bind("<<ComboboxSelected>>", self._on_controller_selected)
+
+        self.controller_desc_lbl = ttk.Label(
+            frame,
+            text=active_cls.DESCRIPTION or "No description provided.",
+            wraplength=290,
+            justify="left",
+            foreground="#444444",
+        )
+        self.controller_desc_lbl.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        self._locked_widgets.append(self.controller_combo)
+
+    def _build_controller_params_section(self, parent):
+        self.params_frame = ttk.LabelFrame(parent, text="Controller Settings (Apply on Reset)", padding=10)
+        self.params_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        self.params_frame.columnconfigure(1, weight=1, minsize=120)
+        self._rebuild_controller_params()
+
+    def _rebuild_controller_params(self):
+        for child in self.params_frame.winfo_children():
+            child.destroy()
+
+        self._dynamic_locked_widgets.clear()
+        self._dynamic_vars.clear()
+        self._number_entries.clear()
+
+        cls = self._active_controller_cls()
+        settings = self.config.controller.get_settings(cls)
+
+        if not cls.PARAMS:
+            ttk.Label(
+                self.params_frame,
+                text="No configurable settings for this controller.",
+                foreground="#666666",
+            ).grid(row=0, column=0, columnspan=3, sticky="w", pady=2)
+            return
+
+        state = "normal" if self._inputs_enabled else "disabled"
+
+        for row, param in enumerate(cls.PARAMS):
+            current_val = param.coerce(settings.get(param.key, param.default))
+            settings[param.key] = current_val
+
+            if isinstance(param, SliderParam):
+                var = tk.DoubleVar(value=float(current_val))
+                val_lbl = ttk.Label(self.params_frame, text=param.format_value(current_val), width=7, anchor="e")
+                ttk.Label(self.params_frame, text=f"{param.label}:").grid(row=row, column=0, sticky="w", pady=2)
+
+                def on_slide(raw_value, p=param, lbl=val_lbl, target=settings):
+                    if self._syncing:
+                        return
+                    coerced = p.coerce(raw_value)
+                    target[p.key] = coerced
+                    lbl.config(text=p.format_value(coerced))
+                    self._refresh_pending_indicator()
+
+                scale = ttk.Scale(
+                    self.params_frame,
+                    from_=param.min_val,
+                    to=param.max_val,
+                    orient="horizontal",
+                    length=130,
+                    variable=var,
+                    command=on_slide,
+                )
+                scale.grid(row=row, column=1, padx=8, sticky="ew")
+                scale.configure(state=state)
+                self._bind_direct_slider_click(scale, var, on_slide)
+                val_lbl.grid(row=row, column=2, sticky="e")
+
+                self._dynamic_vars.append(var)
+                self._dynamic_locked_widgets.append(scale)
+
+            elif isinstance(param, NumberParam):
+                str_var = tk.StringVar(value=str(current_val))
+                ttk.Label(self.params_frame, text=f"{param.label}:").grid(row=row, column=0, sticky="w", pady=2)
+
+                def on_entry_write(*_, p=param, var=str_var, target=settings):
+                    if self._syncing:
+                        return
+                    raw = var.get().strip()
+                    if not raw:
+                        return
+                    try:
+                        coerced = p.coerce(raw)
+                    except (TypeError, ValueError):
+                        return
+                    target[p.key] = coerced
+                    self._refresh_pending_indicator()
+
+                def on_entry_focus_out(_event, p=param, var=str_var, target=settings):
+                    var.set(str(target[p.key]))
+
+                str_var.trace_add("write", on_entry_write)
+                entry = ttk.Entry(self.params_frame, textvariable=str_var, width=10)
+                entry.grid(row=row, column=1, columnspan=2, padx=(8, 0), sticky="ew", pady=2)
+                entry.configure(state=state)
+                entry.bind("<FocusOut>", on_entry_focus_out)
+
+                self._dynamic_vars.append(str_var)
+                self._dynamic_locked_widgets.append(entry)
+                self._number_entries.append((param, str_var, settings))
+
+            elif isinstance(param, BoolParam):
+                bool_var = tk.BooleanVar(value=bool(current_val))
+
+                def on_toggle(p=param, var=bool_var, target=settings):
+                    if self._syncing:
+                        return
+                    target[p.key] = p.coerce(var.get())
+                    self._refresh_pending_indicator()
+
+                cb = ttk.Checkbutton(
+                    self.params_frame,
+                    text=param.label,
+                    variable=bool_var,
+                    command=on_toggle,
+                )
+                cb.grid(row=row, column=0, columnspan=3, sticky="w", pady=2)
+                cb.configure(state=state)
+
+                self._dynamic_vars.append(bool_var)
+                self._dynamic_locked_widgets.append(cb)
+
+    def _build_persistence_section(self, parent, loaded_from_file: bool):
+        frame = ttk.LabelFrame(parent, text="Saved Settings", padding=10)
+        frame.grid(row=2, column=0, sticky="ew")
+        frame.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
+
+        self.save_btn = ttk.Button(frame, text="Save Settings", command=self._handle_save_click)
+        self.save_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+
+        self.restore_defaults_btn = ttk.Button(
+            frame, text="Restore Defaults", command=self._handle_restore_defaults_click
+        )
+        self.restore_defaults_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+
+        initial_msg = "Loaded saved settings" if loaded_from_file else "Using default settings"
+        self.save_status_lbl = ttk.Label(frame, text=initial_msg, foreground="#555555")
+        self.save_status_lbl.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        self._locked_widgets.append(self.restore_defaults_btn)
+
     def _bind_direct_slider_click(self, scale, var, callback):
         """Makes clicking or dragging anywhere on a ttk.Scale jump directly to the cursor value."""
         def on_pointer(event):
@@ -243,36 +461,71 @@ class ControlPanel:
         scale.bind("<Button-1>", on_pointer)
         scale.bind("<B1-Motion>", on_pointer)
 
+    def _normalize_entry_displays(self):
+        """Ensures seed and controller numeric entry boxes show valid stored numbers."""
+        self._syncing = True
+        try:
+            self.seed_str_var.set(str(self.config.track.fixed_seed))
+            for param, str_var, target in self._number_entries:
+                str_var.set(str(target[param.key]))
+        finally:
+            self._syncing = False
+
+    def _on_controller_selected(self, _event=None):
+        if self._syncing:
+            return
+        selected_name = self.controller_name_var.get()
+        selected_key = self._key_by_name.get(selected_name)
+        if not selected_key or selected_key == self.config.controller.selected_key:
+            return
+        self.config.controller.selected_key = selected_key
+        cls = self._active_controller_cls()
+        self.controller_desc_lbl.config(text=cls.DESCRIPTION or "No description provided.")
+        self._rebuild_controller_params()
+        self._refresh_pending_indicator()
+
     def _on_width_change(self, value):
+        if self._syncing:
+            return
         val = round(float(value))
         self.config.track.half_width = float(val)
         self.width_value_lbl.config(text=f"{val} px")
         self._refresh_pending_indicator()
 
     def _on_curve_change(self, value):
+        if self._syncing:
+            return
         val = round(float(value), 2)
         self.config.track.curve_amplitude = val
         self.curve_value_lbl.config(text=f"{val:.2f}x")
         self._refresh_pending_indicator()
 
     def _on_width_variation_change(self, value):
+        if self._syncing:
+            return
         val = round(float(value), 2)
         self.config.track.width_variation = val
         self.var_width_lbl.config(text=f"{val * 100:.0f}%")
         self._refresh_pending_indicator()
 
     def _on_population_change(self, value):
+        if self._syncing:
+            return
         val = max(1, round(float(value)))
         self.config.swarm.population_size = val
         self.pop_value_lbl.config(text=f"{val}")
         self._refresh_pending_indicator()
 
     def _on_fixed_seed_toggle(self):
+        if self._syncing:
+            return
         self.config.track.use_fixed_seed = self.fixed_seed_var.get()
         self._update_seed_entry_state()
         self._refresh_pending_indicator()
 
     def _on_seed_entry_change(self, *_):
+        if self._syncing:
+            return
         raw = self.seed_str_var.get().strip()
         try:
             self.config.track.fixed_seed = int(raw)
@@ -291,6 +544,8 @@ class ControlPanel:
         self._refresh_pending_indicator()
 
     def _on_debug_toggle(self):
+        if self._syncing:
+            return
         self.config.debug.show_road_frames = self.road_frames_var.get()
         self.config.debug.show_hitbox = self.hitbox_var.get()
         self.config.debug.show_sensors = self.sensors_var.get()
@@ -300,10 +555,21 @@ class ControlPanel:
             self.on_start()
 
     def _handle_reset_click(self):
-        # Ensure seed entry displays a valid integer before resetting
-        self.seed_str_var.set(str(self.config.track.fixed_seed))
+        self._normalize_entry_displays()
         if self.on_reset is not None:
             self.on_reset()
+
+    def _handle_save_click(self):
+        self._normalize_entry_displays()
+        if self.on_save is not None:
+            self.on_save()
+            self.save_status_lbl.config(text="Saved to settings.json", foreground="#26a269")
+
+    def _handle_restore_defaults_click(self):
+        if self.on_restore_defaults is not None:
+            self.on_restore_defaults()
+            self.sync_from_config()
+            self.save_status_lbl.config(text="Defaults restored (press Save to persist)", foreground="#c46a00")
 
     def _update_seed_entry_state(self):
         entry_enabled = self._inputs_enabled and self.config.track.use_fixed_seed
@@ -315,14 +581,49 @@ class ControlPanel:
         else:
             self.pending_lbl.config(text="")
 
+    def sync_from_config(self):
+        """Refreshes all UI controls to reflect the current SimConfig values."""
+        if self.closed:
+            return
+        self._syncing = True
+        try:
+            t = self.config.track
+            self.width_var.set(t.half_width)
+            self.width_value_lbl.config(text=f"{t.half_width:.0f} px")
+            self.curve_var.set(t.curve_amplitude)
+            self.curve_value_lbl.config(text=f"{t.curve_amplitude:.2f}x")
+            self.var_width_var.set(t.width_variation)
+            self.var_width_lbl.config(text=f"{t.width_variation * 100:.0f}%")
+            self.fixed_seed_var.set(t.use_fixed_seed)
+            self.seed_str_var.set(str(t.fixed_seed))
+
+            self.pop_var.set(self.config.swarm.population_size)
+            self.pop_value_lbl.config(text=f"{self.config.swarm.population_size}")
+
+            self.road_frames_var.set(self.config.debug.show_road_frames)
+            self.hitbox_var.set(self.config.debug.show_hitbox)
+            self.sensors_var.set(self.config.debug.show_sensors)
+
+            cls = self._active_controller_cls()
+            self.controller_name_var.set(self._name_by_key[cls.KEY])
+            self.controller_desc_lbl.config(text=cls.DESCRIPTION or "No description provided.")
+            self._rebuild_controller_params()
+        finally:
+            self._syncing = False
+
+        self._update_seed_entry_state()
+        self._refresh_pending_indicator()
+
     def set_inputs_enabled(self, enabled):
         """Enables or disables all outcome-affecting inputs (locked while a race is running)."""
         if self.closed or enabled == self._inputs_enabled:
             return
         self._inputs_enabled = enabled
-        state = "normal" if enabled else "disabled"
-        for widget in self._locked_widgets:
-            widget.configure(state=state)
+        for widget in (*self._locked_widgets, *self._dynamic_locked_widgets):
+            if isinstance(widget, ttk.Combobox):
+                widget.configure(state="readonly" if enabled else "disabled")
+            else:
+                widget.configure(state="normal" if enabled else "disabled")
         self._update_seed_entry_state()
 
     def set_start_enabled(self, enabled):
