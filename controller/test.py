@@ -33,4 +33,6 @@ class TestController(CarController):
         else:
             self.steering = 0
 
+        self.steering = max(-1, min(1, self.steering))
+
         return (self.throttle, self.steering)
