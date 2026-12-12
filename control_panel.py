@@ -18,6 +18,7 @@ class ControlPanel:
         on_save=None,
         on_restore_defaults=None,
         active_seed=None,
+        player_active: bool = False,
         loaded_from_file: bool = False,
         position=None,
     ):
@@ -31,6 +32,8 @@ class ControlPanel:
 
         self._inputs_enabled = True
         self._start_enabled = True
+        self._player_active = bool(player_active)
+        self._last_telemetry_title = None
         self._frame_counter = 0
         self._last_race_state = None
         self._syncing = False
@@ -54,6 +57,8 @@ class ControlPanel:
         self._number_entries = []
 
         self._build_ui(active_seed, loaded_from_file)
+        if self._player_active:
+            self.set_start_enabled(False)
 
         if position is not None:
             self.root.update_idletasks()
@@ -83,6 +88,7 @@ class ControlPanel:
             t.use_fixed_seed,
             t.fixed_seed,
             s.population_size,
+            s.player_plays,
             cls.KEY,
             active_params,
         )
@@ -202,6 +208,17 @@ class ControlPanel:
 
         self._locked_widgets.append(pop_scale)
 
+        # Player-vs-AI toggle
+        self.player_plays_var = tk.BooleanVar(value=self.config.swarm.player_plays)
+        self.player_plays_cb = ttk.Checkbutton(
+            frame,
+            text="Player Also Plays (Apply on Reset)",
+            variable=self.player_plays_var,
+            command=self._on_player_plays_toggle,
+        )
+        self.player_plays_cb.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 1))
+        self._locked_widgets.append(self.player_plays_cb)
+
     def _build_controls_section(self, parent):
         frame = ttk.Frame(parent)
         frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
@@ -238,7 +255,8 @@ class ControlPanel:
         ).grid(row=2, column=0, sticky="w", pady=1)
 
     def _build_telemetry_section(self, parent):
-        frame = ttk.LabelFrame(parent, text="Live Telemetry (Leader)", padding=10)
+        self.telemetry_frame = ttk.LabelFrame(parent, text="Live Telemetry (Leader)", padding=10)
+        frame = self.telemetry_frame
         frame.grid(row=4, column=0, sticky="ew")
         frame.columnconfigure(1, weight=1)
 
@@ -516,6 +534,12 @@ class ControlPanel:
         self.pop_value_lbl.config(text=f"{val}")
         self._refresh_pending_indicator()
 
+    def _on_player_plays_toggle(self):
+        if self._syncing:
+            return
+        self.config.swarm.player_plays = self.player_plays_var.get()
+        self._refresh_pending_indicator()
+
     def _on_fixed_seed_toggle(self):
         if self._syncing:
             return
@@ -599,6 +623,7 @@ class ControlPanel:
 
             self.pop_var.set(self.config.swarm.population_size)
             self.pop_value_lbl.config(text=f"{self.config.swarm.population_size}")
+            self.player_plays_var.set(self.config.swarm.player_plays)
 
             self.road_frames_var.set(self.config.debug.show_road_frames)
             self.hitbox_var.set(self.config.debug.show_hitbox)
@@ -633,15 +658,17 @@ class ControlPanel:
         self._start_enabled = enabled
         self.start_btn.configure(state="normal" if enabled else "disabled")
 
-    def notify_reset(self, active_seed):
-        """Updates active seed display, clears pending-changes notice, and re-enables Start."""
+    def notify_reset(self, active_seed, player_active: bool = False):
+        """Updates active seed display, clears pending-changes notice, and updates Start state."""
         if self.closed:
             return
         self._active_seed = active_seed
+        self._player_active = bool(player_active)
+        self._last_race_state = None
         self.active_seed_lbl.config(text=f"Active Seed: {active_seed}")
         self._applied_snapshot = self._snapshot_config()
         self._refresh_pending_indicator()
-        self.set_start_enabled(True)
+        self.set_start_enabled(not self._player_active)
 
     def sync_debug_checkboxes(self):
         """Syncs UI checkboxes when debug flags are toggled via keyboard shortcuts."""
@@ -651,20 +678,27 @@ class ControlPanel:
         self.hitbox_var.set(self.config.debug.show_hitbox)
         self.sensors_var.set(self.config.debug.show_sensors)
 
-    def update_telemetry(self, car, race_state, alive_count=None, total_count=None):
+    def update_telemetry(self, car, race_state, alive_count=None, total_count=None, target_label="Leader"):
         """Refreshes live status, swarm counts, fitness, speed, and sensor bars (~20 Hz)."""
         if self.closed:
             return
 
         self._frame_counter += 1
         state_changed = race_state != self._last_race_state
-        if not state_changed and self._frame_counter % self.TELEMETRY_REFRESH_FRAMES != 0:
+        title = f"Live Telemetry ({target_label})"
+        title_changed = title != self._last_telemetry_title
+        if not state_changed and not title_changed and self._frame_counter % self.TELEMETRY_REFRESH_FRAMES != 0:
             return
+
+        if title_changed:
+            self._last_telemetry_title = title
+            self.telemetry_frame.config(text=title)
 
         if state_changed:
             self._last_race_state = race_state
+            ready_text = "Ready (Press Up to drive)" if self._player_active else "Ready (Press Space or Start)"
             status_styles = {
-                "ready": ("Ready (Press Space or Start)", "#1a5fb4"),
+                "ready": (ready_text, "#1a5fb4"),
                 "running": ("Running", "#26a269"),
                 "crashed": ("Finished (Press R to reset)", "#c01c28"),
             }

@@ -14,6 +14,7 @@ class TrackConfig:
 @dataclass
 class SwarmConfig:
     population_size: int = 30
+    player_plays: bool = False
 
 
 @dataclass
@@ -55,6 +56,7 @@ class SimConfig:
 
         default_swarm = SwarmConfig()
         self.swarm.population_size = default_swarm.population_size
+        self.swarm.player_plays = default_swarm.player_plays
 
         default_debug = DebugConfig()
         self.debug.show_road_frames = default_debug.show_road_frames

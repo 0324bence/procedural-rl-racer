@@ -5,7 +5,7 @@ from camera import Camera
 from car import Car
 from config import SimConfig
 from control_panel import ControlPanel
-from controller import CarController
+from controller import CarController, HumanController
 from decorations import Tree, get_random_decoration_position
 from settings_store import SettingsStore
 from track import Track
@@ -73,14 +73,22 @@ loaded_saved_settings = settings_store.load(config, controllers)
 camera = Camera()
 road_start = (MID_X, HEIGHT)
 track = Track(road_start[0], road_start[1], config.track)
+PLAYER_BODY_COLOR = (30, 110, 235)
+ai_cars = []
 cars = []
+player_car = None
 
 
 def create_swarm(count):
-    global cars
+    global ai_cars, cars, player_car
     controller_cls = controllers[config.controller.selected_key]
     controller_settings = config.controller.get_settings(controller_cls)
-    cars = [Car(MID_X, HEIGHT - 50, controller=controller_cls(controller_settings)) for _ in range(count)]
+    ai_cars = [Car(MID_X, HEIGHT - 50, controller=controller_cls(controller_settings)) for _ in range(count)]
+    if config.swarm.player_plays:
+        player_car = Car(MID_X, HEIGHT - 50, body_color=PLAYER_BODY_COLOR, controller=HumanController())
+    else:
+        player_car = None
+    cars = ai_cars + ([player_car] if player_car is not None else [])
     for car in cars:
         car.update_sensors(track)
 
@@ -128,6 +136,7 @@ panel = ControlPanel(
     on_save=save_settings,
     on_restore_defaults=restore_default_settings,
     active_seed=track.seed,
+    player_active=(player_car is not None),
     loaded_from_file=loaded_saved_settings,
     position=get_panel_spawn_position(),
 )
@@ -138,7 +147,7 @@ def reset_simulation():
     camera.reset()
     track.reset(config.track)
     create_swarm(config.swarm.population_size)
-    panel.notify_reset(track.seed)
+    panel.notify_reset(track.seed, player_active=(player_car is not None))
     panel.set_inputs_enabled(True)
     return create_initial_trees()
 
@@ -155,7 +164,10 @@ while running:
             if event.key == pygame.K_r:
                 reset_requested = True
             elif event.key == pygame.K_SPACE:
-                if race_state == "ready":
+                if race_state == "ready" and player_car is None:
+                    start_requested = True
+            elif event.key == pygame.K_UP:
+                if race_state == "ready" and player_car is not None:
                     start_requested = True
             elif event.key == pygame.K_d:
                 config.debug.show_road_frames = not config.debug.show_road_frames
@@ -194,13 +206,21 @@ while running:
         if not any(car.alive for car in cars):
             race_state = "crashed"
             panel.set_inputs_enabled(True)
-            best_fitness = max(car.fitness for car in cars)
-            avg_fitness = sum(car.fitness for car in cars) / len(cars)
-            print(f"Round over | Best: {best_fitness:.1f} | Avg: {avg_fitness:.1f}")
+            best_fitness = max(car.fitness for car in ai_cars)
+            avg_fitness = sum(car.fitness for car in ai_cars) / len(ai_cars)
+            if player_car is not None:
+                print(
+                    f"Round over | Player: {player_car.fitness:.1f} | "
+                    f"AI Best: {best_fitness:.1f} | AI Avg: {avg_fitness:.1f}"
+                )
+            else:
+                print(f"Round over | Best: {best_fitness:.1f} | Avg: {avg_fitness:.1f}")
 
     alive_cars = [car for car in cars if car.alive]
     leader = max(alive_cars or cars, key=lambda c: c.fitness)
-    camera.follow(leader.x, leader.y, MID_X, HEIGHT * 0.75)
+    focused_car = player_car if (player_car is not None and player_car.alive) else leader
+    target_label = "Player" if focused_car is player_car else "Leader"
+    camera.follow(focused_car.x, focused_car.y, MID_X, HEIGHT * 0.75)
 
     keep_below_y = camera.get_world_y(HEIGHT)
     if alive_cars:
@@ -226,18 +246,25 @@ while running:
     for tree in trees:
         tree.draw(screen, camera)
 
-    for car in [car for car in cars if not car.alive]:
-        car.draw(screen, camera)
-
-    for car in alive_cars:
-        if car != leader:
+    for car in cars:
+        if not car.alive and car is not focused_car:
             car.draw(screen, camera)
 
-    leader.draw(screen, camera, config.debug)
+    for car in alive_cars:
+        if car is not focused_car:
+            car.draw(screen, camera)
+
+    focused_car.draw(screen, camera, config.debug)
 
     pygame.display.flip()
 
-    panel.update_telemetry(leader, race_state, alive_count=len(alive_cars), total_count=len(cars))
+    panel.update_telemetry(
+        focused_car,
+        race_state,
+        alive_count=len(alive_cars),
+        total_count=len(cars),
+        target_label=target_label,
+    )
     panel.update()
     if panel.closed:
         running = False

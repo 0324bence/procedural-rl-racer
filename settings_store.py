@@ -105,6 +105,8 @@ class SettingsStore:
                 config.swarm.population_size = max(1, min(100, int(raw["population_size"])))
             except (TypeError, ValueError):
                 pass
+        if "player_plays" in raw:
+            config.swarm.player_plays = bool(raw["player_plays"])
 
     def _load_debug(self, config: SimConfig, raw: Any) -> None:
         if not isinstance(raw, dict):

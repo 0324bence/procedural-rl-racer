@@ -2,6 +2,7 @@ import importlib
 import pkgutil
 
 from .base import CarController
+from .human import HumanController
 from .params import BoolParam, NumberParam, ParamSpec, SliderParam
 
 _SKIP_MODULES = {"base", "params"}
@@ -21,6 +22,7 @@ discover_controllers()
 
 __all__ = [
     "CarController",
+    "HumanController",
     "ParamSpec",
     "SliderParam",
     "NumberParam",
