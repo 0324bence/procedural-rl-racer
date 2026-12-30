@@ -1,8 +1,8 @@
 # Procedural 2D Racer & RL Lab
 
-[![lang](https://img.shields.io/badge/lang-hu-green.svg)](https://github.com/0324bence/racer/blob/main/README.hu.md)
+[![lang](https://img.shields.io/badge/lang-hu-green.svg)](https://github.com/0324bence/procedural-rl-racer/blob/main/README.hu.md)
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Pygame](https://img.shields.io/badge/Pygame-2.6-2C8EBB)](https://www.pygame.org/) [![NumPy](https://img.shields.io/badge/NumPy-2.x-013243?logo=numpy&logoColor=white)](https://numpy.org/) [![Status](https://img.shields.io/badge/Status-In_Progress-yellow.svg)]()
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Pygame](https://img.shields.io/badge/Pygame-2.6-2C8EBB)](https://www.pygame.org/) [![NumPy](https://img.shields.io/badge/NumPy-2.x-013243?logo=numpy&logoColor=white)](https://numpy.org/) ![Status](https://img.shields.io/badge/Status-In_Progress-yellow.svg)
 
 ## Overview
 

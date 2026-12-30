@@ -1,8 +1,8 @@
 # Procedurális 2D Versenyjáték és RL Labor
 
-[![lang](https://img.shields.io/badge/lang-en-blue.svg)](https://github.com/0324bence/racer/blob/main/README.md)
+[![lang](https://img.shields.io/badge/lang-en-blue.svg)](https://github.com/0324bence/procedural-rl-racer/blob/main/README.md)
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Pygame](https://img.shields.io/badge/Pygame-2.6-2C8EBB)](https://www.pygame.org/) [![NumPy](https://img.shields.io/badge/NumPy-2.x-013243?logo=numpy&logoColor=white)](https://numpy.org/) [![Státusz](https://img.shields.io/badge/Státusz-Folyamatban-yellow.svg)]()
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Pygame](https://img.shields.io/badge/Pygame-2.6-2C8EBB)](https://www.pygame.org/) [![NumPy](https://img.shields.io/badge/NumPy-2.x-013243?logo=numpy&logoColor=white)](https://numpy.org/) ![Státusz](https://img.shields.io/badge/Státusz-Folyamatban-yellow.svg)
 
 ## Áttekintés
 
