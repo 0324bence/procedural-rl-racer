@@ -53,23 +53,26 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 - **Swarm-safe culling:** Road segments and trees are culled relative to the lowest (furthest-behind) alive car (`keep_below_y`), not just the camera, so trailing cars never lose the road underneath them when a leader crashes ahead.
 
 ### High-Level Module Overview *(verify against workspace files)*
-- `main.py` — Thin Pygame loop (High-DPI aware on Windows, fixed FPS, deterministic step), `SettingsStore` startup load & callbacks, auto-discovered controller swarm spawning, race state machine (`"ready"` / `"running"` / `"crashed"`), swarm update/leader selection, trailing-car-safe tree culling, layered rendering, and paired shutdown with `ControlPanel`.
-- `config.py` — Focused `@dataclass` sub-configs (`TrackConfig`, `SwarmConfig`, `ControllerConfig`, `DebugConfig`, `SimConfig` with in-place `reset_to_defaults()`).
-- `settings_store.py` — `SettingsStore` handling optional JSON persistence (`settings.json`) for all `SimConfig` sections, selected controller, and per-controller parameters with safe type/range coercion and fallback defaults.
-- `control_panel.py` — Separate 2-column non-blocking `tkinter` / `ttk` Control Panel spawned to the right of Pygame. Left column: Track/Swarm direct-click sliders, seed controls, `Start (Space)` / `Reset (R)`, debug toggles, and throttled real-time leader telemetry (status, alive count, fitness, speed, 7 sensor bars). Right column: auto-populated Controller dropdown, live description, dynamically generated controller parameter controls (sliders, numeric entries, checkboxes), and `Save Settings` / `Restore Defaults`. Locks all outcome-affecting controls while racing.
+- `main.py` — Thin Pygame loop (High-DPI aware on Windows, fixed FPS, deterministic step), `SettingsStore` startup load & callbacks, auto-discovered controller swarm spawning + optional blue `player_car` (`HumanController`), race state machine (`"ready"` / `"running"` / `"crashed"`, starting on `Up` when player participates vs. `Space` in AI-only mode), swarm update, player-first camera/telemetry focus with automatic leader fallback on crash, trailing-car-safe tree culling, layered rendering, and paired shutdown with `ControlPanel`.
+- `config.py` — Focused `@dataclass` sub-configs (`TrackConfig`, `SwarmConfig` including `player_plays`, `ControllerConfig`, `DebugConfig`, `SimConfig` with in-place `reset_to_defaults()`).
+- `settings_store.py` — `SettingsStore` handling optional JSON persistence (`settings.json`) for all `SimConfig` sections (including `player_plays`), selected controller, and per-controller parameters with safe type/range coercion and fallback defaults.
+- `control_panel.py` — Separate 2-column non-blocking `tkinter` / `ttk` Control Panel spawned to the right of Pygame. Left column: Track/Swarm direct-click sliders, `Player Also Plays` toggle, seed controls, `Start (Space)` / `Reset (R)`, debug toggles, and throttled real-time telemetry dynamically titled `Live Telemetry (Player)` or `Live Telemetry (Leader)` (status, alive count, fitness, speed, 7 sensor bars). Right column: auto-populated Controller dropdown, live description, dynamically generated controller parameter controls (sliders, numeric entries, checkboxes), and `Save Settings` / `Restore Defaults`. Locks all outcome-affecting controls while racing.
 - `camera.py` — `Camera` class handling X/Y world-to-screen coordinate conversion and target following.
 - `road.py` — `RoadSegment` 4-point trapezoid slice renderer with borders, alternating dashed centerline, and optional frame debug line.
 - `track.py` — `Track` class encapsulating seedable zero-overshoot procedural curves, controlled perpendicular width fluctuation with slope compensation, O(1) `is_off_track(x, y)` and vectorized `get_margins_array(xs, ys)`, sliding-window generation/culling (`keep_below_y`), and off-screen-culled drawing.
 - `car.py` — `Car` class with 2D kinematic bicycle steering, 4-corner bounding-box collision & crash darkening/locking, forward-progress fitness & stall-kill detection, customizable `body_color`, `Sensor` & `CarController` composition, and geometric F1 car rendering.
 - `sensor.py` — Vectorized NumPy `Sensor` class casting 7 rays from 1/4 car length ahead of center in a single broadcast pass with linear zero-crossing wall interpolation, returning normalized `[0.0, 1.0]` distances (`dist / max_distance`) and color-graded debug ray rendering.
 - `decorations.py` — Roadside `Tree` class and polymorphic placement helper adapting to curving road width/center.
-- `controller/` — Python package (`__init__.py` auto-discovering modules via `pkgutil`, `base.py` with `CarController` ABC & `__init_subclass__` registry, `params.py` with `ParamSpec`/`SliderParam`/`NumberParam`/`BoolParam`, `dummy.py` with `DummyController`, `test.py` with heuristic `TestController`; upcoming `human.py`, `brain.py`, and future RL controllers).
+- `neural_network.py` — Pure-Python loop-based feedforward neural network (`Neuron`, `Layer`, `NeuralNetwork`) supporting arbitrary layer sizes, `sqrt(1/n_inputs)` Gaussian weight init, and layer-level activation functions (currently forward-pass only; next step expands it with backpropagation, activation derivatives, `train_step`, and `get_weights`/`set_weights`).
+- `controller/` — Python package (`__init__.py` auto-discovering modules via `pkgutil`, `base.py` with `CarController` ABC & `__init_subclass__` registry, `params.py` with `ParamSpec`/`SliderParam`/`NumberParam`/`BoolParam`, `dummy.py` with `DummyController`, `test.py` with heuristic `TestController`, `human.py` with `HumanController` (`SWARM_SELECTABLE = False`); upcoming `neural.py` and future RL controllers).
+- `README.md` / `README.hu.md` — Bilingual project overview (English & Hungarian, upstream repo `procedural-rl-racer`) including AI usage disclosure.
+- `docs/neural_networks_math.md` — First-principles neural network & RL math reference (explicit 2D column vectors, activations, normalization, init scaling, neuroevolution, backpropagation, RL bridge).
 
 ---
 
 ## 4. Roadmap & Handoff Snapshot
 
-### Completed Prototypes (Phase 1 Complete!)
+### Completed Prototypes (Phases 1 & 2 Complete!)
 1. **Prototype 1 (Done):** Pygame window and basic game loop.
 2. **Prototype 2 (Done):** Straight `RoadSegment` slices with asphalt fill, borders, alternating dashed centerline, and debug dividers.
 3. **Prototype 3 (Done):** `Camera` class with smooth upward scrolling, on-demand road generation, and sliding-window culling.
@@ -77,21 +80,24 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 5. **Prototype 5 (Done):** Procedural curves (`Track` class), constant/controlled-width trapezoid `RoadSegment` slices, horizontal + vertical camera tracking, curving trees, 4-corner collision hitbox (with debug toggle), crash darkening/locking, and manual Reset.
 6. **Prototype 6 (Done + Vectorized):** `Sensor` raycast vision (7 rays, 300 px range, single-pass vectorized NumPy sampling + linear zero-crossing interpolation, normalized `dist / max_dist` readings, color-graded rays & hit dots).
 7. **Prototype 7 (Done):** Separate High-DPI `tkinter` `ControlPanel` & `SimConfig` foundation (`TrackConfig`, `DebugConfig`, direct-click sliders, Reset/seed locking, paired window shutdown, shortcut labels, input locking while racing, and real-time telemetry).
+8. **Prototype 8 (Done, Steps 8a–8g):** Multi-Agent Swarm, Dynamic Controller Lab, Fitness Scoring & Player-vs-AI Mode — `Car` fitness & stall-kill, `controller/` auto-discovered plugin package (`DummyController`, `TestController`, `HumanController`), declarative `ParamSpec` dynamic 2-column `ControlPanel`, `SettingsStore` JSON persistence, and `Player Also Plays` mode (distinct blue human car starting on `Up`, player-first camera/telemetry with automatic leader fallback on crash).
 
-### Current Prototype (Phase 2 — In Progress)
-8. **Prototype 8: Multi-Agent Swarm, Dynamic Controller Lab, Fitness Scoring & Player-vs-AI Mode (No AI Yet)**
-   - **Step 8a (Done):** Added `fitness` tracking, stall-kill detection, and customizable `body_color` to `Car`.
-   - **Step 8b (Done):** Created `controller/` package (`CarController` ABC + `DummyController`), multi-car swarm, leader camera & telemetry, layered draw order (leader on top with sensors), and trailing-car-safe `keep_below_y` road/tree culling.
-   - **Step 8c (Done):** Added `SwarmConfig` (`population_size`), Population Size slider (locked while racing, applied on Reset), `Start (Space)` button, live Alive/Fitness telemetry, vectorized NumPy sensor raycasting (`sensor.py` + `track.get_margins_array`), and heuristic `TestController`.
-   - **Step 8d–8f (Done):** Added auto-discovered controller registry (`__init_subclass__` + `pkgutil`), declarative `ParamSpec` schema (`SliderParam`, `NumberParam`, `BoolParam`), `ControllerConfig`, 2-column `ControlPanel` (dynamic controller dropdown, live description, auto-generated per-controller parameter controls, race locking), and optional JSON persistence via `SettingsStore` (`Save Settings` / `Restore Defaults` -> gitignored `settings.json`).
-   - **Step 8g (NEXT):** Add **"Player Also Plays"** mode (`HumanController` in `controller/human.py` with `SWARM_SELECTABLE = False`, distinctly colored human F1 car alongside the swarm, race start on `Up` when player participates vs. `Start (Space)` when AI-only, plus Follow Leader vs. Follow Player camera choice).
-   - *Progress Indicator:* Configurable population and selectable controller spawn together with custom/persisted settings, crash/stall independently, camera switches seamlessly to the leader (or player), AI-only mode starts via `Start (Space)`, Player mode lets you race alongside the swarm starting on `Up`, and round end reports best/average fitness cleanly.
+### Current Prototype (Phase 3 — In Progress)
+9. **Prototype 9: From-Scratch Neural Network Engine (Pure-Python Loops → NumPy Matrices → `NeuralController`)**
+   - *Design choice:* Keep the existing class names (`Neuron`, `Layer`, `NeuralNetwork`) in `neural_network.py`. Build a **fully functional** neural network (forward pass + backpropagation) in pure Python loops first so every step is transparent, keep that loop implementation in the repo as a learning/verification reference, then rebuild the exact same functionality using NumPy matrix arithmetic for speed before wiring it into the simulator. Defer PyTorch to an optional capstone (Prototype 13) so the core project stays zero-ML-library.
+   - **Step 9a (Done):** Built standalone pure-Python forward pass (`Neuron`, `Layer`, `NeuralNetwork`) in `neural_network.py` with arbitrary layer sizes, `sqrt(1/n_inputs)` Gaussian weight init, and layer-level activation functions.
+   - **Step 9b (NEXT):** Expand `neural_network.py` with complete pure-Python backpropagation:
+     - Activation + derivative pairs (`"tanh"`, `"relu"`, `"linear"`),
+     - Forward caching (`last_inputs`, `last_z`, `last_outputs`) on `Layer`,
+     - Separate `backward(dL_doutputs)` (computing `grad_weights` / `grad_bias`) and `apply_gradients(learning_rate)` + `train_step(inputs, targets, learning_rate)` using `0.5 * sum((y - t)^2)` loss,
+     - `get_weights()` / `set_weights()` for exact cross-checking against NumPy and future cloning.
+     - *Progress Indicator:* Two-sided finite-difference gradient check (`max error < 1e-6` across all weights & biases) and solving XOR (`2 → 4 → 1`) from scratch.
+   - **Step 9c:** Rebuild the exact same fully functional neural network (forward + backprop + `train_step` + `get_weights`/`set_weights`) using **NumPy matrix arithmetic** (explicit 2D column vectors matching `docs/neural_networks_math.md`) for speed.
+     - *Progress Indicator:* With identical weights loaded via `set_weights()`, pure-Python and NumPy networks produce matching forward outputs, gradients, and post-step weights (`< 1e-10`), both solve XOR identically, and NumPy shows a measurable speedup.
+   - **Step 9d:** Wire the NumPy neural network into `NeuralController` (`controller/neural.py`) exposing `hidden_layers` / `hidden_neurons` sliders and accepting an optional `brain` constructor parameter (future-proofing for Prototype 10 Evolution).
+     - *Progress Indicator:* `NeuralController` auto-appears in the Control Panel; 30–50 random networks show distinct, smooth driving habits (~50% stall at start line due to zero-centered init, which is expected); leader rays and live telemetry reflect active driving decisions.
 
 ### Remaining Prototypes
-9. **Prototype 9: From-Scratch `Brain` Class (NumPy Forward Pass)**
-   - *(Explain matrix multiplication, weights/biases, normalization, and `tanh` first!)*
-   - Build a standalone OOP `Brain` / `BrainController` class using only `numpy` (`8 inputs [7 raycasts + normalized speed] -> 8–12 hidden neurons -> 2 outputs [throttle, steering]` with `tanh` activations). Wire each AI `Car` to own a `BrainController`.
-   - *Progress Indicator:* Sanity check confirms outputs stay in `[-1, 1]` and vary smoothly; 50 random brains show distinct, *consistent* driving habits rather than frame-by-frame twitching; leader rays and live telemetry reflect active driving decisions.
 10. **Prototype 10: Evolution Loop v1 — Selection, Elitism & Mutation (`Population` Class)**
     - *(Explain selection, elitism, Gaussian mutation, and fixed-seed validation first!)*
     - Build a `Population` class tracking generation count, sorting dead cars by fitness, preserving the top ~10% as untouched elites, and filling remaining slots with mutated clones.
@@ -104,5 +110,7 @@ You are acting as the user's **teacher and code reviewer**, not an autonomous co
 12. **Prototype 12: Pluggable RL Methods Lab (Multi-Algorithm Switcher & Dynamic Parameters)**
     - *(Explain the new RL algorithm's core math and intuition first before coding!)*
     - Build on the existing `ParamSpec` + 2-column `ControlPanel` registry architecture to extract a clean `Trainer` / `RLMethod` interface (`get_controls`, `step`, `reset`, plus declarative parameters) so the Control Panel dynamically swaps both the active learning algorithm and its method-specific hyperparameters.
-    - Keep **Neuroevolution** as Method #1, and build a second from-scratch RL algorithm in pure `numpy` (such as **Discretized Q-Learning** or **Policy Gradient / REINFORCE**) as Method #2 so you can directly compare how different RL approaches learn on the same procedural tracks.
+    - Keep **Neuroevolution** as Method #1, and build a second from-scratch RL algorithm in pure `numpy` (such as **Q-Learning / DQN** or **Policy Gradient / REINFORCE**, leveraging the verified from-scratch backprop engine built in Prototype 9) as Method #2 so you can directly compare how different RL approaches learn on the same procedural tracks.
     - *Progress Indicator:* Switching RL methods in the Control Panel dynamically updates the method-specific hyperparameter controls, starts training cleanly with the chosen algorithm, and demonstrates visibly distinct learning behavior between methods on the same track.
+13. **Prototype 13 (Optional Capstone): Optional PyTorch Reference Backend & 3-Way Benchmark**
+    - Add an optional `torch.nn.Module` + `autograd` backend (guarded by an optional import so the core repo stays zero-ML-library) implementing the same neural network interface, and run a 3-way accuracy & speed benchmark (`Pure Python` vs. `NumPy` vs. `PyTorch`).
